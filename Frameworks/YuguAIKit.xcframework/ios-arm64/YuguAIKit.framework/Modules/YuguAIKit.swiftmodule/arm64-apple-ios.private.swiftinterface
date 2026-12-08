@@ -1,0 +1,676 @@
+// swift-interface-format-version: 1.0
+// swift-compiler-version: Apple Swift version 6.4 effective-5.10 (swiftlang-6.4.0.34.1 clang-2100.3.34.1)
+// swift-module-flags: -target arm64-apple-ios18.0 -enable-objc-interop -enable-library-evolution -language-mode 5 -O -enable-experimental-feature DebugDescriptionMacro -enable-bare-slash-regex -module-name YuguAIKit
+// swift-module-flags-ignorable: -no-verify-emitted-module-interface -formal-cxx-interoperability-mode=off -interface-compiler-version 6.4
+import AVFoundation
+import Accelerate
+import CoreGraphics
+import CoreImage
+import CoreML
+import CoreText
+import CoreVideo
+import Foundation
+import Swift
+import _Concurrency
+import _StringProcessing
+import _SwiftConcurrencyShims
+import simd
+final public class DemoBuilder {
+  final public var df: YuguAIKit::DemoFrame {
+    get
+  }
+  final public let reidPlayers: Swift::Int
+  final public var logging: Swift::Bool
+  final public var wantStills: Swift::Bool, wantCrops: Swift::Bool, wantLand: Swift::Bool
+  final public var panCaptions: Swift::Bool
+  final public var wantHeat: Swift::Bool
+  final public var log: [Swift::String] {
+    get
+  }
+  public static func reidPlayers(for id: Swift::String) -> Swift::Int
+  public init(id id0: Swift::String, rightHanded: Swift::Bool, mph: Swift::Bool)
+  @objc deinit
+  final public func hitter(_ t: Swift::Double, _ r: CoreFoundation::CGRect)
+  final public func bounce(_ t: Swift::Double, _ r: YuguAIKit::BounceWindowResult, _ crop: CoreFoundation::CGRect, engine: YuguAIKit::Engine? = nil, trigger: Swift::Double? = nil)
+  final public func contact(_ r: YuguAIKit::ShotWindowResult, side: Swift::Int, crop: CoreFoundation::CGRect? = nil, engine: YuguAIKit::Engine? = nil)
+  final public func build(_ o: YuguAIKit::Observation, engine: YuguAIKit::Engine, logic: YuguAIKit::SessionLogic, tutor: YuguAIKit::TutorState?) async
+  final public func hint(_ h: YuguAIKit::Tutor.YuguAIKit::Hint, t: Swift::Double)
+}
+public struct DemoItem : Swift::Identifiable, Swift::Hashable {
+  public let id: Swift::String
+  public let title: Swift::String
+  public let icon: Swift::String
+  public let group: Swift::String
+  public let doubles: Swift::Bool
+  public let tutor: Swift::Bool
+  public static func == (a: YuguAIKit::DemoItem, b: YuguAIKit::DemoItem) -> Swift::Bool
+  public typealias ID = Swift::String
+  public func hash(into hasher: inout Swift::Hasher)
+  public var hashValue: Swift::Int {
+    get
+  }
+}
+public enum DemoCatalog {
+  public static let groups: [Swift::String]
+  public static let all: [YuguAIKit::DemoItem]
+  public static func item(_ id: Swift::String) -> YuguAIKit::DemoItem?
+}
+public struct DemoBox {
+  public var rect: CoreFoundation::CGRect
+  public var side: Swift::Int
+  public var isYou: Swift::Bool
+  public var isHitter: Swift::Bool
+  public var id: Swift::Int
+  public var court: CoreFoundation::CGPoint?
+  public init(rect: CoreFoundation::CGRect, side: Swift::Int, isYou: Swift::Bool, isHitter: Swift::Bool, id: Swift::Int, court: CoreFoundation::CGPoint?)
+}
+public struct DemoEvent {
+  public var t: Swift::Double
+  public var scores: [Swift::Float]
+  public var kind: Swift::Int
+  public var ev: Swift::Int
+  public var side: Swift::Int
+  public var st: [Swift::Float]
+  public var wing: [Swift::Float]
+  public var sides: [Swift::Float]
+  public init(t: Swift::Double, scores: [Swift::Float], kind: Swift::Int)
+}
+public struct TrackFigures {
+  public var has: [Swift::Int64], dist: [Swift::Double], speed: [Swift::Double]
+  public var behind: [Swift::Int64], total: [Swift::Int64], heat: [Swift::Int32]
+  public init()
+}
+public struct DemoFrame {
+  public var time: Swift::Double
+  public var boxes: [YuguAIKit::DemoBox]
+  public var H: [Swift::Double]?
+  public var rawBoxes: [CoreFoundation::CGRect]
+  public var keypoints: [(Swift::Int, Swift::Double, Swift::Double)]
+  public var zoneClasses: [Swift::UInt8]
+  public var zoneVersion: Swift::Int
+  public var setup: (w: Swift::Double, nearB: Swift::Double, farB: Swift::Double, ns: Swift::Double, margin: Swift::Double)?
+  public var setupOK: Swift::Bool?
+  public var shots: [YuguAIKit::ShotRecord]
+  public var dots: [YuguAIKit::BounceDot]
+  public var near: YuguAIKit::CourtPoint?
+  public var far: YuguAIKit::CourtPoint?
+  public var events: [YuguAIKit::DemoEvent]
+  public var onsets: [(t: Swift::Double, e: Swift::Int, side: Swift::Int)]
+  public var stills: [(known: Swift::Double, ev: Swift::Double, side: Swift::Int, img: CoreGraphics::CGImage, crop: CoreFoundation::CGRect)]
+  public var hitterCount: Swift::Int
+  public var hHist: [(t: Swift::Double, H: [Swift::Double])]
+  public var panCaptions: Swift::Bool
+  public var landStills: [(t: Swift::Double, img: CoreGraphics::CGImage, near: Swift::Bool, p: CoreFoundation::CGPoint)]
+  public var cropShots: [(t: Swift::Double, img: CoreGraphics::CGImage, crop: CoreFoundation::CGRect)]
+  public var wing: [Swift::Float]
+  public var type: [Swift::Float]
+  public var lat: [Swift::Float]
+  public var long: [Swift::Float]
+  public var track: YuguAIKit::TrackFigures
+  public var formation: (near: Swift::Int, far: Swift::Int)
+  public var hitters: [(t: Swift::Double, rect: CoreFoundation::CGRect)]
+  public var contacts: [(t: Swift::Double, side: Swift::Int, wing: Swift::Int?, probs: [[Swift::Double]])]
+  public var bounces: [(t: Swift::Double, image: CoreFoundation::CGPoint?, court: CoreFoundation::CGPoint?, crop: CoreFoundation::CGRect)]
+  public var reid: [(box: Swift::Int, id: Swift::Int, x: Swift::Double, y: Swift::Double, own: Swift::Double?, all: [Swift::Double?])]?
+  public var reidBoxes: [YuguAIKit::DemoBox]
+  public var reidFormation: (near: Swift::Int, far: Swift::Int)
+  public var trails: [[CoreFoundation::CGPoint]]
+  public var zones: [(t: Swift::Double, la: Swift::Int, lo: Swift::Int, far: Swift::Bool)]
+  public var tutor: YuguAIKit::TutorState?
+  public var mph: Swift::Bool
+  public var rightHanded: Swift::Bool
+  public init()
+}
+public struct ScoreInfo {
+  public var sets: [Swift::Int]
+  public var games: [Swift::Int]
+  public var points: [Swift::String]
+  public var server: Swift::Int?
+  public var aNear: Swift::Bool
+}
+extension YuguAIKit::DemoFrame {
+  public var scoreInfo: YuguAIKit::ScoreInfo {
+    get
+  }
+  public func overlayPoint(courtX x: Swift::Double, courtY y: Swift::Double) -> CoreFoundation::CGPoint?
+}
+final public class DemoOverlay {
+  public init()
+  final public func draw(_ cg: CoreGraphics::CGContext, _ id0: Swift::String, _ f: YuguAIKit::DemoFrame)
+  final public func render(_ id: Swift::String, _ f: YuguAIKit::DemoFrame, width W: Swift::Int, height H: Swift::Int) -> CoreGraphics::CGImage?
+  @objc deinit
+}
+public struct Observation {
+  public var index: Swift::Int
+  public var time: Swift::Double
+  public var video: YuguAIKit::VideoStep
+  public var courtToImage: [Swift::Double]?
+  public var modelMs: [Swift::String : Swift::Double]
+  public var stepMs: Swift::Double
+  public var boxes: [YuguAIKit::AppBox]?
+  public var nearPose: YuguAIKit::PlayerPose?
+}
+public struct AppBox : Swift::Codable {
+  public var rect: CoreFoundation::CGRect
+  public var courtSide: Swift::Int
+  public var score: Swift::Double
+  public var isHitter: Swift::Bool
+  public var isYou: Swift::Bool
+  public func encode(to encoder: any Swift::Encoder) throws
+  public init(from decoder: any Swift::Decoder) throws
+}
+public struct ShotWindowResult {
+  public var eventTime: Swift::Double?
+  public var wingVote: Swift::Int?
+  public var windowEnd: Swift::Double
+  public var frames: Swift::Int
+  public var strokeSpinVote: Swift::Int?
+  public var serveSpinVote: Swift::Int?
+  public var strokeSpinCounts: [Swift::Int : Swift::Int], serveSpinCounts: [Swift::Int : Swift::Int]
+  public var contact: [[Swift::Double]]
+  public static func at(_ t: Swift::Double) -> YuguAIKit::ShotWindowResult
+}
+public struct BounceWindowResult {
+  public var eventTime: Swift::Double?
+  public var image: CoreFoundation::CGPoint?
+  public var court: Swift::SIMD2<Swift::Double>?
+  public var latVote: Swift::Int?
+  public var longVote: Swift::Int?
+  public var sideVote: Swift::Int?
+  public var steps: [[Swift::Double]]
+}
+final public class Engine {
+  final public var imageToCourt: [Swift::Double]? {
+    get
+  }
+  final public var courtToImage: [Swift::Double]? {
+    get
+  }
+  final public var lastSetupEntry: (w: Swift::Double, nearB: Swift::Double, farB: Swift::Double, ns: Swift::Double, margin: Swift::Double)? {
+    get
+  }
+  final public var courtFits: Swift::Int {
+    get
+  }
+  final public var zoneMap: [Swift::Float]? {
+    get
+  }
+  final public var courtKeypointsRaw: [Swift::Float] {
+    get
+  }
+  final public var courtKeypointList: [(Swift::Int, Swift::Double, Swift::Double)] {
+    get
+  }
+  final public var setupOK: Swift::Bool? {
+    get
+  }
+  final public var trackPlayers: Swift::Bool
+  final public var wantPose: Swift::Bool
+  final public var singles: Swift::Bool
+  final public var forceCourtUpdate: Swift::Bool
+  final public var ringSeconds: Swift::Double
+  final public func still(at time: Swift::Double, crop: CoreFoundation::CGRect, maxWidth: Swift::Int) -> CoreGraphics::CGImage?
+  @objc deinit
+  public init(modelsDir: Swift::String) async throws
+  public static var modelNames: [Swift::String] {
+    get
+  }
+  public static let stepHz: Swift::Double
+  public static func stride(fps: Swift::Double) -> Swift::Int
+  final public var exposureEV: Swift::Double {
+    get
+  }
+  final public var autoBrightness: Swift::Bool
+  final public func poseOnly(native: CoreVideo::CVPixelBuffer, time: Swift::Double, near: CoreFoundation::CGRect) async -> YuguAIKit::PlayerPose?
+  final public func detectNear(cur: CoreVideo::CVPixelBuffer, prev: CoreVideo::CVPixelBuffer) async -> CoreFoundation::CGRect?
+  final public func posePair(cur native: CoreVideo::CVPixelBuffer, prev pv: CoreVideo::CVPixelBuffer, near: CoreFoundation::CGRect) async -> YuguAIKit::PlayerPose?
+  final public func addFrame(_ native: CoreVideo::CVPixelBuffer, time: Swift::Double)
+  final public func check(native: CoreVideo::CVPixelBuffer) async -> (courtFound: Swift::Bool, nearFound: Swift::Bool, keypoints: [CoreFoundation::CGPoint])
+  final public func push(native: CoreVideo::CVPixelBuffer, index: Swift::Int, time: Swift::Double) async throws -> YuguAIKit::Observation?
+  final public var youStartsLeft: Swift::Bool
+  final public func appearance(of r: CoreFoundation::CGRect, at time: Swift::Double) async -> [Swift::Float]?
+  final public func players(hitSide: Swift::Int, hitImage: CoreFoundation::CGPoint?, singles s: Swift::Bool? = nil) async -> [YuguAIKit::AppBox]
+  final public func courtPoint(normalized p: CoreFoundation::CGPoint) -> Swift::SIMD2<Swift::Double>?
+  public static let bounceAfter: Swift::Double
+  final public func runBounceWindow(trigger: Swift::Double, courtSide: Swift::Int, crop: CoreFoundation::CGRect, fps: Swift::Double) async -> YuguAIKit::BounceWindowResult
+  final public func prepareBounceWindow(trigger: Swift::Double, courtSide: Swift::Int, crop: CoreFoundation::CGRect, fps: Swift::Double) -> () async -> YuguAIKit::BounceWindowResult
+  public static func shotCrop(box: CoreFoundation::CGRect, top: Swift::Bool, frameW: Swift::Double, frameH: Swift::Double) -> CoreFoundation::CGRect
+  final public func runShotWindow(trigger: Swift::Double, courtSide: Swift::Int, crop: CoreFoundation::CGRect, fps: Swift::Double, extra: Swift::Double = 0) async -> YuguAIKit::ShotWindowResult
+}
+public struct HighlightMoment : Swift::Hashable {
+  public var start: Swift::Double
+  public var key: Swift::Double
+  public var kind: Swift::Int
+  public var score: Swift::Double
+  public init(start: Swift::Double, key: Swift::Double, kind: Swift::Int, score: Swift::Double = 0)
+  public static func == (a: YuguAIKit::HighlightMoment, b: YuguAIKit::HighlightMoment) -> Swift::Bool
+  public func hash(into hasher: inout Swift::Hasher)
+  public var hashValue: Swift::Int {
+    get
+  }
+}
+final public class HighlightCollector {
+  final public var moments: [YuguAIKit::HighlightMoment] {
+    get
+  }
+  public init()
+  final public func add(_ f: YuguAIKit::DemoFrame)
+  final public var typicalSpeed: [Swift::Int : Swift::Double]
+  final public func picks() -> [YuguAIKit::HighlightMoment]
+  final public func segments(pre: Swift::Double = 1.5, post: Swift::Double = 2.0, duration: Swift::Double) -> [(Swift::Double, Swift::Double)]
+  @objc deinit
+}
+public enum HighlightReel {
+  public static func build(from video: Foundation::URL, segments: [(Swift::Double, Swift::Double)], out: Foundation::URL) async throws
+}
+final public class FrameInterpolator {
+  public static let file: Swift::String
+  public static let W: Swift::Int, H: Swift::Int, PH: Swift::Int
+  public init(modelsDir: Swift::String) throws
+  final public func between(_ a: CoreVideo::CVPixelBuffer, _ b: CoreVideo::CVPixelBuffer, steps: Swift::Int) throws -> [CoreVideo::CVPixelBuffer]
+  @objc deinit
+}
+public enum LockedUI {
+  public static func c(_ hex: Swift::UInt32, _ a: CoreFoundation::CGFloat = 1) -> CoreGraphics::CGColor
+  public static let ball: CoreGraphics::CGColor, playerA: CoreGraphics::CGColor, playerB: CoreGraphics::CGColor, white: CoreGraphics::CGColor, ink: CoreGraphics::CGColor
+  public static func font(_ name: Swift::String, _ size: CoreFoundation::CGFloat, italic: Swift::Bool = false) -> CoreText::CTFont
+  @discardableResult
+  public static func text(_ cg: CoreGraphics::CGContext, _ s: Swift::String, _ x: CoreFoundation::CGFloat, _ y: CoreFoundation::CGFloat, _ f: CoreText::CTFont, _ color: CoreGraphics::CGColor, align: Swift::Int = 0, italic: Swift::Bool = false) -> CoreFoundation::CGFloat
+  public static func width(_ s: Swift::String, _ f: CoreText::CTFont) -> CoreFoundation::CGFloat
+  public static func rr(_ cg: CoreGraphics::CGContext, _ r: CoreFoundation::CGRect, _ rad: CoreFoundation::CGFloat, _ fill: CoreGraphics::CGColor)
+  public static func scoreCard(_ cg: CoreGraphics::CGContext, names: [Swift::String], sets: [Swift::Int], games: [Swift::Int], points: [Swift::String], server: Swift::Int?)
+  public struct Radar {
+    public let x0: CoreFoundation::CGFloat, y0: CoreFoundation::CGFloat, s: CoreFoundation::CGFloat, w: CoreFoundation::CGFloat, h: CoreFoundation::CGFloat
+    public func p(_ x: Swift::Double, _ y: Swift::Double) -> CoreFoundation::CGPoint
+    public var rect: CoreFoundation::CGRect {
+      get
+    }
+  }
+  public static func radar(_ cg: CoreGraphics::CGContext) -> YuguAIKit::LockedUI.YuguAIKit::Radar
+  public static func playerDot(_ cg: CoreGraphics::CGContext, _ p: CoreFoundation::CGPoint, _ col: CoreGraphics::CGColor, r: CoreFoundation::CGFloat = 7)
+  public static func cue(_ cg: CoreGraphics::CGContext, word: Swift::String, sub: Swift::String, side: Swift::Int, age: Swift::Double)
+  public static func chrome(_ cg: CoreGraphics::CGContext)
+  public static func watermark(_ cg: CoreGraphics::CGContext, size: CoreFoundation::CGSize)
+  public static func pointsText(_ p: Swift::Int, _ q: Swift::Int) -> Swift::String
+}
+public struct ShotRecord : Swift::Codable {
+  public var frame: Swift::Int
+  public var time: Swift::Double
+  public var nearHitter: Swift::Bool
+  public var category: Swift::String
+  public var speed: Swift::Int?
+  public var bounce: [Swift::Double]?
+  public var bounceIn: Swift::Bool?
+  public var bounceTime: Swift::Double?
+  public var depth: Swift::String?
+  public var serveSide: Swift::String?
+  public var hitOverride: Swift::Bool
+  public var bounceModel: Swift::Bool
+  public var spin: Swift::String?
+  public var bounceSeq: [Swift::Double]?
+  public var hitStart: [Swift::Double]?
+  public var startTimeTraj: Swift::Double?
+  public var netTime: Swift::Double?
+  public var netPoint: [Swift::Double]?
+  public var endTimeTraj: Swift::Double?
+  public var dot: [Swift::Double]?
+  public var rally: Swift::Int
+  public func encode(to encoder: any Swift::Encoder) throws
+  public init(from decoder: any Swift::Decoder) throws
+}
+public struct CourtPoint : Swift::Codable {
+  public var x: Swift::Double
+  public var y: Swift::Double
+  public init(x: Swift::Double, y: Swift::Double)
+  public func encode(to encoder: any Swift::Encoder) throws
+  public init(from decoder: any Swift::Decoder) throws
+}
+public struct BounceDot {
+  public var p: YuguAIKit::CourtPoint
+  public var near: Swift::Bool
+  public var at: Swift::Double
+}
+public struct PanelState {
+  public var time: Swift::Double
+  public var dots: [YuguAIKit::BounceDot]
+  public var near: YuguAIKit::CourtPoint?
+  public var far: YuguAIKit::CourtPoint?
+  public var speedAvailable: Swift::Bool
+  public var reducedAccuracy: Swift::Bool
+  public var lastServeKmh: Swift::Int?
+  public var lastHitKmh: Swift::Int?
+  public var hitUpdatedAt: Swift::Double
+  public init()
+}
+public struct FocusRequest {
+  public var eventId: Swift::Int
+  public var trigger: Swift::Double
+  public var courtSide: Swift::Int
+  public var crop: CoreFoundation::CGRect
+  public var extra: Swift::Double
+  public var bounce: Swift::Bool
+  public var image: CoreFoundation::CGPoint?
+}
+final public class SessionLogic {
+  final public var rightHanded: Swift::Bool {
+    get
+    set
+  }
+  final public var opponentRightHanded: Swift::Bool {
+    get
+    set
+  }
+  final public var doubles: Swift::Bool {
+    get
+    set
+  }
+  final public var mph: Swift::Bool {
+    get
+    set
+  }
+  final public var fps: Swift::Double {
+    get
+    set
+  }
+  final public var stride: Swift::Int {
+    get
+    set
+  }
+  final public var frameSize: CoreFoundation::CGSize {
+    get
+    set
+  }
+  final public var imageToCourt: (() -> [Swift::Double]?)?
+  @objc deinit
+  final public var setupOK: Swift::Bool {
+    get
+    set
+  }
+  public init()
+  final public var shots: [YuguAIKit::ShotRecord] {
+    get
+  }
+  final public var state: YuguAIKit::PanelState {
+    get
+  }
+  final public var wantsPlayers: (side: Swift::Int, image: CoreFoundation::CGPoint?)? {
+    get
+  }
+  final public var focusRequest: YuguAIKit::FocusRequest? {
+    get
+  }
+  final public var rawShots: (Swift::UnsafeRawPointer?, Swift::Int64) {
+    get
+  }
+  final public var rallyEnded: Swift::Bool {
+    get
+  }
+  final public func update(_ o: YuguAIKit::Observation)
+  final public func setPlayers(_ boxes: [YuguAIKit::AppBox])
+  final public func shotCrop(for r: YuguAIKit::FocusRequest) -> CoreFoundation::CGRect?
+  final public func setShotResult(_ r: YuguAIKit::ShotWindowResult, eventId: Swift::Int)
+  final public func setBounceResult(_ r: YuguAIKit::BounceWindowResult, eventId: Swift::Int)
+  final public func finish()
+  final public func summary() -> YuguAIKit::SessionSummary
+}
+public struct SessionSummary : Swift::Codable {
+  public struct Group : Swift::Codable {
+    public var count: Swift::Int
+    public var avgSpeed: Swift::Int?
+    public var topSpeed: Swift::Int?
+    public var pctIn: Swift::Int?
+    public func encode(to encoder: any Swift::Encoder) throws
+    public init(from decoder: any Swift::Decoder) throws
+  }
+  public var serve: YuguAIKit::SessionSummary.YuguAIKit::Group
+  public var forehand: YuguAIKit::SessionSummary.YuguAIKit::Group
+  public var backhand: YuguAIKit::SessionSummary.YuguAIKit::Group
+  public var rallies: Swift::Int
+  public var shotsPerRally: Swift::Double?
+  public var longestRally: Swift::Int?
+  public var pctRalliesOver5: Swift::Int?
+  public var unit: Swift::String
+  public var speedAvailable: Swift::Bool
+  public func encode(to encoder: any Swift::Encoder) throws
+  public init(from decoder: any Swift::Decoder) throws
+}
+public func copyRows(_ dst: Swift::UnsafeMutableRawPointer, _ drb: Swift::Int, _ src: Swift::UnsafeRawPointer, _ srb: Swift::Int, _ rows: Swift::Int, _ bytes: Swift::Int)
+public func engineTiming(_ k: Swift::String, _ ms: Swift::Double)
+public enum ModelCalls {
+  public static func start()
+  public static func take() -> [Swift::String : [Swift::Double]]
+}
+public struct PlayerBox : Swift::Codable, Swift::Equatable {
+  public var x: Swift::Float, y: Swift::Float, w: Swift::Float, h: Swift::Float, conf: Swift::Float
+  public var classConf: [Swift::Float]
+  public var isNear: Swift::Bool {
+    get
+  }
+  public static func == (a: YuguAIKit::PlayerBox, b: YuguAIKit::PlayerBox) -> Swift::Bool
+  public func encode(to encoder: any Swift::Encoder) throws
+  public init(from decoder: any Swift::Decoder) throws
+}
+public struct VideoStep : Swift::Codable {
+  public var event: Swift::Int
+  public var eventScores: [Swift::Float]
+  public var courtSide: Swift::Int
+  public var sideScores: [Swift::Float]
+  public var ballCourt: [Swift::Float]
+  public var ballImage: [Swift::Float]
+  public var wingScores: [Swift::Float]
+  public var strokeScores: [Swift::Float]
+  public var serveSpinScores: [Swift::Float]
+  public var strokeSpinScores: [Swift::Float]
+  public var landAcrossScores: [Swift::Float]
+  public var landDepthScores: [Swift::Float]
+  public var eventPred: Swift::Int
+  public func encode(to encoder: any Swift::Encoder) throws
+  public init(from decoder: any Swift::Decoder) throws
+}
+public enum YuguAIKitResources {
+  public static var modelsDir: Swift::String {
+    get
+  }
+  public static var tutorDir: Swift::String {
+    get
+  }
+}
+final public class PanelRenderer {
+  public static let PW: CoreFoundation::CGFloat
+  final public var rightHanded: Swift::Bool
+  final public var unit: Swift::String
+  public init(frameHeight: Swift::Int)
+  final public var size: CoreFoundation::CGSize {
+    get
+  }
+  final public func origin(frameWidth: Swift::Int) -> CoreFoundation::CGPoint
+  final public func render(_ st: YuguAIKit::PanelState) -> CoreGraphics::CGImage?
+  @objc deinit
+}
+final public class ReelTrack : Swift::Codable {
+  public struct Step : Swift::Codable {
+    public var t: Swift::Double
+    public var people: [[Swift::Double]]
+    public var ballX: Swift::Double?
+    public var H: [Swift::Double]?
+    public func encode(to encoder: any Swift::Encoder) throws
+    public init(from decoder: any Swift::Decoder) throws
+  }
+  final public var steps: [YuguAIKit::ReelTrack.YuguAIKit::Step] {
+    get
+  }
+  public init()
+  final public func add(_ o: YuguAIKit::Observation)
+  @objc deinit
+  final public func encode(to encoder: any Swift::Encoder) throws
+  public init(from decoder: any Swift::Decoder) throws
+}
+public struct ReelMoment : Swift::Codable {
+  public var kind: Swift::String
+  public var t: Swift::Double
+  public var rally: Swift::Int
+  public var label: Swift::String
+  public var num: Swift::String
+  public var unit: Swift::String
+  public var cutTop: Swift::Double
+  public var secs: Swift::Double
+  public var rate: Swift::Double
+  public init(kind: Swift::String, t: Swift::Double, rally: Swift::Int = 0, label: Swift::String, num: Swift::String, unit: Swift::String)
+  public func encode(to encoder: any Swift::Encoder) throws
+  public init(from decoder: any Swift::Decoder) throws
+}
+public struct ReelClip {
+  public var video: Foundation::URL
+  public var moment: YuguAIKit::ReelMoment
+  public var track: YuguAIKit::ReelTrack
+  public var shots: [YuguAIKit::ShotRecord]
+  public init(video: Foundation::URL, moment: YuguAIKit::ReelMoment, track: YuguAIKit::ReelTrack, shots: [YuguAIKit::ShotRecord])
+}
+public enum ReelPlanner {
+  public static func pick(_ shots: [YuguAIKit::ShotRecord], mph: Swift::Bool = false) -> [YuguAIKit::ReelMoment]
+}
+public enum ReelB {
+  public static func render(_ clips: [YuguAIKit::ReelClip], out: Foundation::URL, music: Foundation::URL?, endcard: Swift::Bool = true, progress: ((Swift::Double) -> Swift::Void)? = nil) async throws
+}
+public struct VoicePack {
+  public let audio: Foundation::URL
+  public let index: [Swift::String : (start: Swift::Double, dur: Swift::Double)]
+  public init?(dir: Swift::String)
+  public func duration(_ text: Swift::String) -> Swift::Double?
+}
+public enum ReplayAudio {
+  public struct Line {
+    public var text: Swift::String
+    public var at: Swift::Double
+    public init(text: Swift::String, at: Swift::Double)
+  }
+  public static func build(video: Foundation::URL, lines: [YuguAIKit::ReplayAudio.YuguAIKit::Line], pack: YuguAIKit::VoicePack, music: Foundation::URL?, source: Foundation::URL?, sourceRange: (Swift::Double, Swift::Double)?, out: Foundation::URL) async throws
+}
+final public class ReplayBuilder {
+  final public var maxShots: Swift::Int
+  final public var holdSeconds: Swift::Double
+  final public var introSeconds: Swift::Double
+  final public var style: Swift::Int
+  final public var voice: YuguAIKit::VoiceBank
+  final public var introRange: (Swift::Double, Swift::Double)
+  final public var timing: [Swift::String : Swift::Double] {
+    get
+  }
+  final public var onProgress: ((Swift::Double) -> Swift::Void)?
+  public init(modelsDir: Swift::String) throws
+  public static var lefty: Swift::Bool
+  public static var trace: ((Swift::String) -> Swift::Void)?
+  public static func pickShots(_ shots: [YuguAIKit::ShotRecord], track: YuguAIKit::ReplayTrack, count: Swift::Int, introSeconds: Swift::Double) -> [YuguAIKit::ShotRecord]
+  final public func render(video: Foundation::URL, track: YuguAIKit::ReplayTrack, shots picked: [YuguAIKit::ShotRecord], out: Foundation::URL, engine: YuguAIKit::Engine) async throws
+  @objc deinit
+}
+public enum CoachScript {
+  public static func allLines() -> [Swift::String]
+}
+final public class VoiceBank {
+  final public var timeline: [[Swift::String : Any]]
+  final public var pack: YuguAIKit::VoicePack?
+  public init(dir: Swift::String?)
+  public init(pack: YuguAIKit::VoicePack)
+  public static func key(_ s: Swift::String) -> Swift::String
+  final public func write(_ outDir: Swift::String, extra: [Swift::String : Any])
+  @objc deinit
+}
+public struct ReplaySample {
+  public var t: Swift::Double
+  public var pts: [Swift::SIMD3<Swift::Double>]
+  public var racket: [Swift::Double]?
+  public var racket5: [Swift::SIMD3<Swift::Double>]
+  public var box: CoreFoundation::CGRect?
+  public var H: [Swift::Double]?
+}
+final public class ReplayTrack {
+  final public var s: [YuguAIKit::ReplaySample] {
+    get
+  }
+  public init()
+  final public func add(_ o: YuguAIKit::Observation)
+  final public func addPose(_ t: Swift::Double, _ p: YuguAIKit::PlayerPose, box: CoreFoundation::CGRect?, H: [Swift::Double]?)
+  final public var lastNear: CoreFoundation::CGRect? {
+    get
+  }
+  final public var lastH: [Swift::Double]? {
+    get
+  }
+  final public func pose(_ t: Swift::Double, sig: Swift::Double = 0.04) -> [Swift::SIMD3<Swift::Double>]?
+  final public func racket(_ t: Swift::Double, sig: Swift::Double = 0.035) -> [Swift::Double]?
+  final public func racket5(_ t: Swift::Double, sig: Swift::Double = 0.03) -> [Swift::SIMD3<Swift::Double>]?
+  final public func box(_ t: Swift::Double, sig: Swift::Double = 0.3) -> CoreFoundation::CGRect?
+  final public func H(_ t0: Swift::Double, _ t1: Swift::Double) -> [Swift::Double]?
+  @objc deinit
+}
+public struct CoachNote {
+  public var good: Swift::Bool
+  public var text: Swift::String
+  public var key: Swift::String
+  public var value: Swift::Double
+}
+public struct CoachResult {
+  public var notes: [Swift::String : YuguAIKit::CoachNote]
+  public var scores: [(Swift::String, Swift::Double)]
+  public var summary: YuguAIKit::CoachNote?
+  public var curve: [(t: Swift::Double, v: Swift::Double)]
+  public var results: [Swift::String : Swift::Bool]
+  public var stance: Swift::Double
+}
+public enum Coach {
+  public static func assess(_ tr: YuguAIKit::ReplayTrack, hit: Swift::Double, category: Swift::String, index: Swift::Int) -> YuguAIKit::CoachResult?
+}
+final public class Tutor {
+  public enum Hint {
+    case split(at: Swift::Double), call(fh: Swift::Bool, at: Swift::Double, p: Swift::Double)
+  }
+  final public var lead: Swift::Double
+  final public var latency: Swift::Double
+  final public var state: YuguAIKit::TutorState {
+    get
+  }
+  public init(models: YuguAIKit::TutorModels, lefty: Swift::Bool)
+  final public func update(_ o: YuguAIKit::Observation) -> [YuguAIKit::Tutor.YuguAIKit::Hint]
+  final public func check(shots: [YuguAIKit::ShotRecord], now: Swift::Double)
+  final public func setDots(_ d: [YuguAIKit::BounceDot])
+  @objc deinit
+}
+public struct TutorModels {
+  public init?(path: Swift::String)
+}
+public struct TutorLog {
+  public var text: Swift::String
+  public var good: Swift::Bool?
+  public var at: Swift::Double
+}
+public struct TutorState {
+  public var time: Swift::Double
+  public var splitAt: Swift::Double?
+  public var call: (fh: Swift::Bool, at: Swift::Double)?
+  public var callEnd: Swift::Double?
+  public var you: YuguAIKit::CourtPoint?
+  public var opp: YuguAIKit::CourtPoint?
+  public var path: (from: YuguAIKit::CourtPoint, to: YuguAIKit::CourtPoint)?
+  public var dots: [YuguAIKit::BounceDot]
+  public var log: [YuguAIKit::TutorLog]
+  public var latencyMs: Swift::Double?
+  public init()
+}
+final public class TutorOverlay {
+  final public var rightHanded: Swift::Bool
+  final public var showLatency: Swift::Bool
+  final public var brand: Swift::String
+  public init()
+  final public func draw(_ cg: CoreGraphics::CGContext, _ st: YuguAIKit::TutorState)
+  final public func cues(_ cg: CoreGraphics::CGContext, _ st: YuguAIKit::TutorState)
+  final public func render(_ st: YuguAIKit::TutorState, width W: Swift::Int, height H: Swift::Int) -> CoreGraphics::CGImage?
+  @objc deinit
+}
+public struct PlayerPose {
+  public var rect: CoreFoundation::CGRect
+  public var points: [(x: Swift::Double, y: Swift::Double, conf: Swift::Double)]
+  public var racket: (cx: Swift::Double, cy: Swift::Double, ux: Swift::Double, uy: Swift::Double, minor: Swift::Double, conf: Swift::Double)?
+  public var racketPoints: [(x: Swift::Double, y: Swift::Double, conf: Swift::Double)]
+  public init(rect: CoreFoundation::CGRect)
+}

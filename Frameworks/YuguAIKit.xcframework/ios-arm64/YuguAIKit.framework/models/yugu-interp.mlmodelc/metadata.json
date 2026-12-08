@@ -1,0 +1,103 @@
+[
+  {
+    "metadataOutputVersion" : "3.0",
+    "shortDescription" : "Frame interpolation",
+    "outputSchema" : [
+      {
+        "height" : "736",
+        "colorspace" : "RGB",
+        "isOptional" : "0",
+        "width" : "1280",
+        "isColor" : "1",
+        "formattedType" : "Image (Color 1280 × 736)",
+        "hasSizeFlexibility" : "0",
+        "type" : "Image",
+        "shortDescription" : "",
+        "name" : "frame"
+      }
+    ],
+    "storagePrecision" : "Float16",
+    "modelParameters" : [
+
+    ],
+    "author" : "YuguAI",
+    "specificationVersion" : 9,
+    "mlProgramOperationTypeHistogram" : {
+      "Ios18.convTranspose" : 4,
+      "Ios18.conv" : 40,
+      "Ios18.sub" : 17,
+      "Ios18.leakyRelu" : 40,
+      "Ios18.resample" : 8,
+      "Ios18.clip" : 1,
+      "Ios18.concat" : 8,
+      "Stack" : 8,
+      "Ios18.add" : 24,
+      "Ios18.sigmoid" : 1,
+      "Ios16.upsampleBilinear" : 9,
+      "Ios18.sliceByIndex" : 33,
+      "Ios18.cast" : 3,
+      "Tile" : 1,
+      "Ios18.mul" : 48
+    },
+    "computePrecision" : "Mixed (Float16, Float32, Int32)",
+    "isUpdatable" : "0",
+    "stateSchema" : [
+
+    ],
+    "availability" : {
+      "macOS" : "15.0",
+      "tvOS" : "18.0",
+      "visionOS" : "2.0",
+      "watchOS" : "11.0",
+      "iOS" : "18.0",
+      "macCatalyst" : "18.0"
+    },
+    "modelType" : {
+      "name" : "MLModelType_mlProgram"
+    },
+    "inputSchema" : [
+      {
+        "height" : "736",
+        "colorspace" : "RGB",
+        "isOptional" : "0",
+        "width" : "1280",
+        "isColor" : "1",
+        "formattedType" : "Image (Color 1280 × 736)",
+        "hasSizeFlexibility" : "0",
+        "type" : "Image",
+        "shortDescription" : "",
+        "name" : "frame_a"
+      },
+      {
+        "height" : "736",
+        "colorspace" : "RGB",
+        "isOptional" : "0",
+        "width" : "1280",
+        "isColor" : "1",
+        "formattedType" : "Image (Color 1280 × 736)",
+        "hasSizeFlexibility" : "0",
+        "type" : "Image",
+        "shortDescription" : "",
+        "name" : "frame_b"
+      },
+      {
+        "hasShapeFlexibility" : "0",
+        "isOptional" : "0",
+        "dataType" : "Float16",
+        "formattedType" : "MultiArray (Float16 1 × 1 × 1 × 1)",
+        "shortDescription" : "",
+        "shape" : "[1, 1, 1, 1]",
+        "name" : "timestep",
+        "type" : "MultiArray"
+      }
+    ],
+    "userDefinedMetadata" : {
+      "com.github.apple.coremltools.conversion_date" : "2026-12-05",
+      "com.github.apple.coremltools.source" : "torch==2.7.0",
+      "com.github.apple.coremltools.version" : "9.0",
+      "com.github.apple.coremltools.source_dialect" : "TorchScript"
+    },
+    "generatedClassName" : "yugu_interp",
+    "method" : "predict"
+  }
+]
