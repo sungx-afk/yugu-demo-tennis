@@ -3,7 +3,7 @@
 	archiveVersion = 1;
 	classes = {
 	};
-	objectVersion = 77;
+	objectVersion = 56;
 	objects = {
 
 /* Begin PBXBuildFile section */
@@ -230,6 +230,7 @@
 /* Begin PBXProject section */
 		01ED4E53AC70362C122EB3F8 /* Project object */ = {
 			isa = PBXProject;
+			compatibilityVersion = "Xcode 14.0";
 			attributes = {
 				BuildIndependentTargetsInParallel = YES;
 				LastUpgradeCheck = 1430;
@@ -248,7 +249,6 @@
 			);
 			mainGroup = 59C780D65EF11680BF62757C;
 			minimizedProjectReferenceProxies = 1;
-			preferredProjectObjectVersion = 77;
 			productRefGroup = CF3289246EB65D944BB9E6E2 /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
