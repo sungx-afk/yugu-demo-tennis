@@ -113,7 +113,7 @@ jobs:
             <string>manual</string>
             <key>provisioningProfiles</key>
             <dict>
-              <key>app.yuguai.coach</key>
+              <key>com.yugusoft.tennis</key>
               <string>$PROFILE_NAME</string>
             </dict>
           </dict>
