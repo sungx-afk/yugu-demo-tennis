@@ -10,6 +10,7 @@ struct YuguAIApp: App {
     var body: some Scene {
         WindowGroup { RootView().environmentObject(lib) }
     }
+    
 }
 
 final class OrientationDelegate: NSObject, UIApplicationDelegate {
