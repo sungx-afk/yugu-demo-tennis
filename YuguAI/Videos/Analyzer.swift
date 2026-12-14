@@ -98,7 +98,7 @@ import YuguAIKit
                     status = "AI 正在判断单打还是双打…"
                     let share = try await Self.doublesShare(Library.url(v.file)) { p in Task { @MainActor in if me == self.runID { self.progress = 0.1 * p } } }
                     v.doublesShare = share
-                    v.doubles = share >= 0.5
+                    v.doubles = share >= 0.3
                 } else { v.doubles = v.playMode == 2 }
                 let base = (v.playMode ?? 0) == 0 ? 0.1 : 0.0
                 let out0 = try await Self.analyze(v, rightHanded: rh, mph: mph) { p, s in
@@ -110,12 +110,13 @@ import YuguAIKit
                 var out = out0
                 if let cur = lib.item(id) {
                     if cur.manualTitle == true { out.title = cur.title; out.manualTitle = true }
-                    for k in out.players.indices { if let old = cur.players.first(where: { $0.id == out.players[k].id }), old.name != out.players[k].name, !old.name.isEmpty { out.players[k].name = old.name } }
                     for f in [cur.reelFile, cur.coachFile].compactMap({ $0 }) { try? FileManager.default.removeItem(at: Library.url(f)) }
                     out.playMode = cur.playMode
                     if out.players.isEmpty, !cur.shots.isEmpty { out.shots = cur.shots; out.shotPlayer = cur.shotPlayer; out.title = cur.title }
                 }
                 out.reelFile = nil; out.coachFile = nil; out.shotsChecked = nil; out.pendingAnalysis = nil; out.analysisTries = nil; out.runMark = nil
+                if let cur = lib.item(id) { lib.releaseRoster(cur); lib.carryRoster(from: cur, to: &out) }
+                lib.assignRoster(&out)
                 await HeavyGate.shared.release()
                 guard me == runID else { return }
                 MadeJob.discard(id)
@@ -155,11 +156,10 @@ import YuguAIKit
             if t > seconds { break }
             engine.addFrame(copyPixelBuffer(pb), time: t)
             if i % 30 == 0 { report(min(1, t / seconds)) }
-            guard i % stride == 0, let o = try? await engine.push(native: pb, index: i, time: t), let bx = o.boxes else { continue }
-            let near = min(2, bx.filter { $0.courtSide == 0 }.count), far = min(2, bx.filter { $0.courtSide == 1 }.count)
-            guard near + far >= 2 else { continue }
+            guard i % stride == 0, let o = try? await engine.push(native: pb, index: i, time: t), let bx = o.boxes, !bx.isEmpty else { continue }
+            guard engine.courtPoint(normalized: CGPoint(x: 0.5, y: 0.9)) != nil else { continue }
             samples += 1
-            if near + far >= 3 { four += 1 }
+            if Engine.nearPair(bx, { engine.courtPoint(normalized: $0) }) { four += 1 }
         }
         try Task.checkCancellation()
         return samples == 0 ? 0 : Double(four) / Double(samples)
@@ -179,7 +179,9 @@ import YuguAIKit
         report(0, "加载模型…")
         let engine = try await Engine(modelsDir: EnginePaths.models)
         let np = item.doubles ? 4 : 2
-        let processor = Processor(engine: engine, rightHanded: rightHanded, mph: mph, fps: fps, size: size, tutor: nil, doubles: item.doubles, demoID: np == 4 ? "ids" : "distance")
+        let tutor = TutorModels(path: EnginePaths.tutor + "/tutor.json").map { Tutor(models: $0, lefty: !rightHanded) }
+        let processor = Processor(engine: engine, rightHanded: rightHanded, mph: mph, fps: fps, size: size, tutor: tutor, doubles: item.doubles, demoID: np == 4 ? "ids" : "distance")
+        let overlay = OverlayTimeline.Recorder(rightHanded: rightHanded, doubles: item.doubles)
         let reader = try AVAssetReader(asset: asset)
         let out = AVAssetReaderTrackOutput(track: track, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
         out.alwaysCopiesSampleData = false
@@ -195,6 +197,7 @@ import YuguAIKit
         var seenHitter = Set<Double>()
         var hitCrops: [(t: Double, img: CGImage)] = []
         var distSec: [Int: [Int: Double]] = [:]
+        var halfVotes: [Int: (near: Int, far: Int)] = [:]
         let reelTrack = ReelTrack()
         report(0, "AI 正在看球、认人、数每一拍…")
         while !Task.isCancelled, let sb = out.copyNextSampleBuffer(), let pb = CMSampleBufferGetImageBuffer(sb) {
@@ -206,6 +209,7 @@ import YuguAIKit
             if let o = r.1 { reelTrack.add(o) }
             await processor.settle()
             let df = await processor.demoFrame()
+            overlay.add(df, tutor: r.3, hints: r.2)
             let rows = df.reid ?? []
             for (k, b) in df.reidBoxes.enumerated() where b.id >= 0 && b.id < np {
                 seen[b.id, default: 0] += 1
@@ -234,6 +238,7 @@ import YuguAIKit
                 }
             }
             for row in df.reid ?? [] where row.id >= 0 && row.id < np && abs(row.x) < 30 && abs(row.y) < 40 {
+                var hv = halfVotes[row.id] ?? (0, 0); if row.y < 11.885 { hv.near += 1 } else { hv.far += 1 }; halfVotes[row.id] = hv
                 let s0 = smooth[row.id] ?? (row.x, row.y)
                 let s = (x: s0.x * 0.6 + row.x * 0.4, y: s0.y * 0.6 + row.y * 0.4)
                 smooth[row.id] = s
@@ -253,8 +258,9 @@ import YuguAIKit
 
         var players: [PlayerInfo] = []
         for id in 0..<np where (seen[id] ?? 0) > 5 {
-            var p = PlayerInfo(id: id, name: id == 0 && !item.doubles ? "我" : "球员 \(id + 1)")
+            var p = PlayerInfo(id: id, name: "球员 \(id + 1)")
             p.seenSteps = seen[id] ?? 0
+            if let hv = halfVotes[id], hv.near + hv.far > 0 { p.near = hv.near >= hv.far }
             p.stats.distanceM = dist[id] ?? 0
             if let c = bestCrop[id]?.img, let d = UIImage(cgImage: c).jpegData(compressionQuality: 0.85) {
                 let n = "\(item.id.uuidString)_p\(id).jpg"
@@ -293,6 +299,8 @@ import YuguAIKit
                 for i in idx { item.shotPlayer[i] = shots[i].nearHitter ? near : far }
             }
         }
+        let app = engine.playerAppearance
+        for k in players.indices { if let a = app[players[k].id], a.steps >= 30 { players[k].appearance = a.vector } }
         item.distLog = distSec.keys.sorted().flatMap { s in distSec[s]!.keys.sorted().map { [Double(s), Double($0), distSec[s]![$0]!] } }
         item.players = players
         item.recomputeStats()
@@ -329,6 +337,7 @@ import YuguAIKit
                 if (try? await HighlightReel.build(from: url, segments: [(clips[k].start, clips[k].end)], out: Library.url(n))) != nil { item.rallies[k].file = n }
             }
         }
+        item.overlayFile = overlay.tl.write(item.id); item.overlayMeta = overlay.tl.meta
         let tn = "\(item.id.uuidString)_track.json"
         if let d = try? JSONEncoder().encode(reelTrack), (try? d.write(to: Library.url(tn))) != nil { item.trackFile = tn }
         if item.manualTitle != true, !players.isEmpty { item.title = autoTitle(item.date, item.doubles ? "双打" : "单打") }

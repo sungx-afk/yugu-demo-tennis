@@ -196,7 +196,7 @@ struct TrainingSessionView: View {
             var name = ""
             if let p = s?.videoPath {
                 name = "train_\(Int(Date().timeIntervalSince1970)).mp4"
-                try? FileManager.default.copyItem(at: URL(fileURLWithPath: p), to: Library.url(name))
+                try? FileManager.default.moveItem(at: URL(fileURLWithPath: p), to: Library.url(name))
             }
             var v = VideoItem(title: autoTitle(Date(), "步伐训练"), file: name)
             v.duration = s?.duration ?? 0
@@ -204,7 +204,8 @@ struct TrainingSessionView: View {
             v.liveSummary = s?.summary
             v.cues = cueCount
             v.unit = lib.mph ? "mph" : "km/h"
-            if !name.isEmpty { lib.upsert(v); Analyzer.start(v.id, lib: lib) }
+            if !name.isEmpty || !(s?.shots ?? []).isEmpty || cueCount > 0 { lib.upsert(v) } else { v.title = "" }
+            if !name.isEmpty { Analyzer.start(v.id, lib: lib) }
             result = v
         }
     }
@@ -236,7 +237,7 @@ struct TrainingSummaryView: View {
                     box("正手最高球速", item.liveSummary?.forehand.topSpeed.map(String.init) ?? "—")
                     box("反手最高球速", item.liveSummary?.backhand.topSpeed.map(String.init) ?? "—")
                 }
-                Text(item.file.isEmpty ? "这次没有录视频。" : "视频已保存到相册和“视频”列表。").font(.system(size: 15.5)).foregroundStyle(.white.opacity(0.7))
+                Text(!item.file.isEmpty ? "视频已保存到相册和“视频”列表。" : item.title.isEmpty ? "这次没有录视频，也没有检测到击球，没有保存。" : "这次没有录视频，训练数据已保存到“视频”列表。").font(.system(size: 15.5)).foregroundStyle(.white.opacity(0.7))
                 Button(action: done) {
                     Text("完成").font(.system(size: 17, weight: .bold)).foregroundStyle(Color.ink).frame(maxWidth: .infinity).frame(height: 52).background(Capsule().fill(Color.lime))
                 }

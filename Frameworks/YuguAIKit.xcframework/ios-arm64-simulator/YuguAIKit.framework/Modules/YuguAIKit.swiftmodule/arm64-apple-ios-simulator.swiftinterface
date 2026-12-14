@@ -11,10 +11,57 @@ import CoreText
 import CoreVideo
 import Foundation
 import Swift
+import Vision
 import _Concurrency
 import _StringProcessing
 import _SwiftConcurrencyShims
 import simd
+public struct CoachReport {
+  public struct Stroke : Swift::Identifiable {
+    public var id: Swift::String {
+      get
+    }
+    public let key: Swift::String, name: Swift::String
+    public let count: Swift::Int, judged: Swift::Int, inCount: Swift::Int
+    public let pct: Swift::Int?, speed: Swift::Int?
+    public typealias ID = Swift::String
+  }
+  public struct Finding : Swift::Identifiable {
+    public var id: Swift::String {
+      get
+    }
+    public let kind: YuguAIKit::CoachReport.YuguAIKit::Kind, title: Swift::String, text: Swift::String
+    public let clips: [Swift::Double]
+    public typealias ID = Swift::String
+  }
+  public enum Kind {
+    case strength, weakness, position
+    public static func == (a: YuguAIKit::CoachReport.YuguAIKit::Kind, b: YuguAIKit::CoachReport.YuguAIKit::Kind) -> Swift::Bool
+    public func hash(into hasher: inout Swift::Hasher)
+    public var hashValue: Swift::Int {
+      get
+    }
+  }
+  public struct Step : Swift::Identifiable {
+    public var id: Swift::String {
+      get
+    }
+    public let title: Swift::String, text: Swift::String
+    public typealias ID = Swift::String
+  }
+  public let shots: Swift::Int, avgSpeed: Swift::Int?, near: Swift::Bool
+  public let strokes: [YuguAIKit::CoachReport.YuguAIKit::Stroke]
+  public let findings: [YuguAIKit::CoachReport.YuguAIKit::Finding]
+  public let plan: [YuguAIKit::CoachReport.YuguAIKit::Step]
+  public let summary: Swift::String
+  public let landings: [(x: Swift::Double, y: Swift::Double, inside: Swift::Bool?)]
+  public let hits: [(x: Swift::Double, y: Swift::Double)]
+  public static let names: [Swift::String : Swift::String]
+  public static func make(_ L: [YuguAIKit::ShotRecord]) -> YuguAIKit::CoachReport
+  public var verdict: Swift::String {
+    get
+  }
+}
 final public class DemoBuilder {
   final public var df: YuguAIKit::DemoFrame {
     get
@@ -149,6 +196,9 @@ public struct Observation {
   public var stepMs: Swift::Double
   public var boxes: [YuguAIKit::AppBox]?
   public var nearPose: YuguAIKit::PlayerPose?
+  public var nearPoses: [Swift::Int : YuguAIKit::PlayerPose]
+  public var courtEpoch: Swift::Int
+  public var cut: Swift::Bool
 }
 public struct AppBox : Swift::Codable {
   public var rect: CoreFoundation::CGRect
@@ -156,6 +206,7 @@ public struct AppBox : Swift::Codable {
   public var score: Swift::Double
   public var isHitter: Swift::Bool
   public var isYou: Swift::Bool
+  public var playerID: Swift::Int
   public func encode(to encoder: any Swift::Encoder) throws
   public init(from decoder: any Swift::Decoder) throws
 }
@@ -205,8 +256,36 @@ final public class Engine {
     get
   }
   final public var trackPlayers: Swift::Bool
+  final public var uprightAngle: Swift::Int
+  final public var poseBothNear: Swift::Bool
+  public static func nearPair(_ d: [YuguAIKit::AppBox], _ court: (CoreFoundation::CGPoint) -> Swift::SIMD2<Swift::Double>?) -> Swift::Bool
+  final public var looksLikeDoubles: Swift::Bool? {
+    get
+  }
   final public var wantPose: Swift::Bool
   final public var singles: Swift::Bool
+  final public var courtEpoch: Swift::Int {
+    get
+  }
+  final public var cuts: Swift::Int {
+    get
+  }
+  final public var fitHoldSeconds: Swift::Double
+  final public var geoSync: Swift::Bool
+  final public var geoHoldSeconds: Swift::Double
+  final public var acquireFits: Swift::Int
+  final public var acquireDist: Swift::Double
+  final public var geoCourts: Swift::Int {
+    get
+  }
+  final public var playerPhotos: [Swift::Int : Foundation::Data] {
+    get
+  }
+  final public var hintAuditEvery: Swift::Int
+  final public var hintAuditDist: Swift::Double
+  final public var snaps: Swift::Int {
+    get
+  }
   final public var forceCourtUpdate: Swift::Bool
   final public var ringSeconds: Swift::Double
   final public func still(at time: Swift::Double, crop: CoreFoundation::CGRect, maxWidth: Swift::Int) -> CoreGraphics::CGImage?
@@ -226,9 +305,14 @@ final public class Engine {
   final public func posePair(cur native: CoreVideo::CVPixelBuffer, prev pv: CoreVideo::CVPixelBuffer, near: CoreFoundation::CGRect) async -> YuguAIKit::PlayerPose?
   final public func addFrame(_ native: CoreVideo::CVPixelBuffer, time: Swift::Double)
   final public func check(native: CoreVideo::CVPixelBuffer) async -> (courtFound: Swift::Bool, nearFound: Swift::Bool, keypoints: [CoreFoundation::CGPoint])
+  final public func courtPointCount(native: CoreVideo::CVPixelBuffer) async -> Swift::Int
   final public func push(native: CoreVideo::CVPixelBuffer, index: Swift::Int, time: Swift::Double) async throws -> YuguAIKit::Observation?
-  final public var youStartsLeft: Swift::Bool
   final public func appearance(of r: CoreFoundation::CGRect, at time: Swift::Double) async -> [Swift::Float]?
+  final public var playerAppearance: [Swift::Int : (vector: [Swift::Float], steps: Swift::Int)] {
+    get
+  }
+  final public var youPlayerID: Swift::Int?
+  final public var youSide: Swift::Int?
   final public func players(hitSide: Swift::Int, hitImage: CoreFoundation::CGPoint?, singles s: Swift::Bool? = nil) async -> [YuguAIKit::AppBox]
   final public func courtPoint(normalized p: CoreFoundation::CGPoint) -> Swift::SIMD2<Swift::Double>?
   public static let bounceAfter: Swift::Double
@@ -315,6 +399,8 @@ public struct ShotRecord : Swift::Codable {
   public var endTimeTraj: Swift::Double?
   public var dot: [Swift::Double]?
   public var rally: Swift::Int
+  public var playerID: Swift::Int?
+  public var hitBox: [Swift::Double]?
   public func encode(to encoder: any Swift::Encoder) throws
   public init(from decoder: any Swift::Decoder) throws
 }
@@ -406,12 +492,17 @@ final public class SessionLogic {
     get
   }
   final public func update(_ o: YuguAIKit::Observation)
-  final public func setPlayers(_ boxes: [YuguAIKit::AppBox])
+  final public var playerIDs: [Swift::Int] {
+    get
+  }
+  final public func shots(of playerID: Swift::Int) -> [YuguAIKit::ShotRecord]
+  final public func setPlayers(_ boxes: [YuguAIKit::AppBox], at time: Swift::Double? = nil)
   final public func shotCrop(for r: YuguAIKit::FocusRequest) -> CoreFoundation::CGRect?
   final public func setShotResult(_ r: YuguAIKit::ShotWindowResult, eventId: Swift::Int)
   final public func setBounceResult(_ r: YuguAIKit::BounceWindowResult, eventId: Swift::Int)
   final public func finish()
   final public func summary() -> YuguAIKit::SessionSummary
+  final public func summary(of playerID: Swift::Int) -> YuguAIKit::SessionSummary?
 }
 public struct SessionSummary : Swift::Codable {
   public struct Group : Swift::Codable {
@@ -487,6 +578,24 @@ final public class PanelRenderer {
   final public func render(_ st: YuguAIKit::PanelState) -> CoreGraphics::CGImage?
   @objc deinit
 }
+public struct PlayerCard : Swift::Codable, Swift::Identifiable {
+  public var id: Swift::Int
+  public var near: Swift::Bool
+  public var shots: Swift::Int
+  public var summary: YuguAIKit::SessionSummary
+  public var volleys: Swift::Int
+  public var volleyPctIn: Swift::Int?
+  public var dots: [[Swift::Double]]
+  public var photo: Foundation::Data?
+  public var advice: [Swift::String]
+  public typealias ID = Swift::Int
+  public func encode(to encoder: any Swift::Encoder) throws
+  public init(from decoder: any Swift::Decoder) throws
+}
+public enum PlayerCards {
+  public static func make(logic: YuguAIKit::SessionLogic, photos: [Swift::Int : Foundation::Data]) -> [YuguAIKit::PlayerCard]
+  public static func advice(_ s: YuguAIKit::SessionSummary, volleys: Swift::Int, volleyPctIn: Swift::Int?) -> [Swift::String]
+}
 final public class ReelTrack : Swift::Codable {
   public struct Step : Swift::Codable {
     public var t: Swift::Double
@@ -524,7 +633,8 @@ public struct ReelClip {
   public var moment: YuguAIKit::ReelMoment
   public var track: YuguAIKit::ReelTrack
   public var shots: [YuguAIKit::ShotRecord]
-  public init(video: Foundation::URL, moment: YuguAIKit::ReelMoment, track: YuguAIKit::ReelTrack, shots: [YuguAIKit::ShotRecord])
+  public var angle: Swift::Int
+  public init(video: Foundation::URL, moment: YuguAIKit::ReelMoment, track: YuguAIKit::ReelTrack, shots: [YuguAIKit::ShotRecord], angle: Swift::Int = 0)
 }
 public enum ReelPlanner {
   public static func pick(_ shots: [YuguAIKit::ShotRecord], mph: Swift::Bool = false) -> [YuguAIKit::ReelMoment]
@@ -560,6 +670,7 @@ final public class ReplayBuilder {
   public init(modelsDir: Swift::String) throws
   public static var lefty: Swift::Bool
   public static var trace: ((Swift::String) -> Swift::Void)?
+  public static var hitterName: ((Swift::Double) -> Swift::String?)?
   public static func pickShots(_ shots: [YuguAIKit::ShotRecord], track: YuguAIKit::ReplayTrack, count: Swift::Int, introSeconds: Swift::Double) -> [YuguAIKit::ShotRecord]
   final public func render(video: Foundation::URL, track: YuguAIKit::ReplayTrack, shots picked: [YuguAIKit::ShotRecord], out: Foundation::URL, engine: YuguAIKit::Engine) async throws
   @objc deinit
@@ -621,6 +732,29 @@ public struct CoachResult {
 public enum Coach {
   public static func assess(_ tr: YuguAIKit::ReplayTrack, hit: Swift::Double, category: Swift::String, index: Swift::Int) -> YuguAIKit::CoachResult?
 }
+public struct RosterPlayer : Swift::Codable, Swift::Identifiable, Swift::Equatable {
+  public var id: Foundation::UUID
+  public var name: Swift::String
+  public var vector: [Swift::Float]
+  public var sessions: Swift::Int
+  public var isMe: Swift::Bool
+  public var lastSeen: Foundation::Date
+  public init(name: Swift::String, vector: [Swift::Float])
+  public static func == (a: YuguAIKit::RosterPlayer, b: YuguAIKit::RosterPlayer) -> Swift::Bool
+  public typealias ID = Foundation::UUID
+  public func encode(to encoder: any Swift::Encoder) throws
+  public init(from decoder: any Swift::Decoder) throws
+}
+public enum Roster {
+  public static let sure: Swift::Float, sureGap: Swift::Float, suggest: Swift::Float
+  public static func freshName(taken: Swift::Set<Swift::String>, seed: Swift::Int) -> Swift::String
+  public enum Match : Swift::Equatable {
+    case same(Foundation::UUID), suggest(Foundation::UUID), new
+    public static func == (a: YuguAIKit::Roster.YuguAIKit::Match, b: YuguAIKit::Roster.YuguAIKit::Match) -> Swift::Bool
+  }
+  public static func match(_ players: [Swift::Int : [Swift::Float]], roster: [YuguAIKit::RosterPlayer]) -> [Swift::Int : YuguAIKit::Roster.YuguAIKit::Match]
+  public static func blend(_ old: [Swift::Float], _ new: [Swift::Float], weightOld: Swift::Float) -> [Swift::Float]
+}
 final public class Tutor {
   public enum Hint {
     case split(at: Swift::Double), call(fh: Swift::Bool, at: Swift::Double, p: Swift::Double)
@@ -631,6 +765,8 @@ final public class Tutor {
     get
   }
   public init(models: YuguAIKit::TutorModels, lefty: Swift::Bool)
+  final public var doubles: Swift::Bool
+  final public var voiceSide: Swift::Int
   final public func update(_ o: YuguAIKit::Observation) -> [YuguAIKit::Tutor.YuguAIKit::Hint]
   final public func check(shots: [YuguAIKit::ShotRecord], now: Swift::Double)
   final public func setDots(_ d: [YuguAIKit::BounceDot])
@@ -651,6 +787,8 @@ public struct TutorState {
   public var callEnd: Swift::Double?
   public var you: YuguAIKit::CourtPoint?
   public var opp: YuguAIKit::CourtPoint?
+  public var partner: YuguAIKit::CourtPoint?
+  public var opp2: YuguAIKit::CourtPoint?
   public var path: (from: YuguAIKit::CourtPoint, to: YuguAIKit::CourtPoint)?
   public var dots: [YuguAIKit::BounceDot]
   public var log: [YuguAIKit::TutorLog]
@@ -674,3 +812,17 @@ public struct PlayerPose {
   public var racketPoints: [(x: Swift::Double, y: Swift::Double, conf: Swift::Double)]
   public init(rect: CoreFoundation::CGRect)
 }
+final public class Upright {
+  final public let angle: Swift::Int
+  final public let crop: CoreFoundation::CGRect?
+  public init(angle: Swift::Int, crop: CoreFoundation::CGRect? = nil)
+  public static func flagAngle(_ t: CoreFoundation::CGAffineTransform) -> Swift::Int
+  public static func flagAngle(of track: AVFoundation::AVAssetTrack) async -> Swift::Int
+  final public func size(_ s: CoreFoundation::CGSize) -> CoreFoundation::CGSize
+  final public func apply(_ pb: CoreVideo::CVPixelBuffer) -> CoreVideo::CVPixelBuffer
+  public static func contentBox(asset: AVFoundation::AVAsset, track: AVFoundation::AVAssetTrack, angle: Swift::Int, samples: Swift::Int = 12) async -> CoreFoundation::CGRect?
+  public static func detect(asset: AVFoundation::AVAsset, track: AVFoundation::AVAssetTrack, engine: YuguAIKit::Engine, samples: Swift::Int = 12) async -> Swift::Int
+  @objc deinit
+}
+extension YuguAIKit::CoachReport.YuguAIKit::Kind : Swift::Equatable {}
+extension YuguAIKit::CoachReport.YuguAIKit::Kind : Swift::Hashable {}

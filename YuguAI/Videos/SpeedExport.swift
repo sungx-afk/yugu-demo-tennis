@@ -34,10 +34,10 @@ enum SpeedExport {
         let r = CGRect(origin: .zero, size: natural).applying(tf)
         let size = CGSize(width: abs(r.width), height: abs(r.height))
         let s = size.height / 720
-        let unit = item.unit == "mph" ? "英里/时" : "公里/时"
+        let unit = unitName()
         var tags: [(t: Double, img: CIImage)] = []
         for shot in item.shots {
-            guard let v = shot.speed, let im = tag(v, unit, shotName(shot.category) + (shot.bounceIn.map { $0 ? " · 界内" : " · 出界" } ?? ""), scale: s) else { continue }
+            guard let v = speedShown(shot.speed, from: item.unit), let im = tag(v, unit, shotName(shot.category) + (shot.bounceIn.map { $0 ? " · 界内" : " · 出界" } ?? ""), scale: s) else { continue }
             tags.append((shot.time, im.transformed(by: CGAffineTransform(translationX: size.width - 320 * s - 36 * s, y: size.height - 100 * s - 40 * s))))
         }
         let wm = mark(scale: s)?.transformed(by: CGAffineTransform(translationX: size.width - 130 * s, y: 26 * s))

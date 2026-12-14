@@ -19,9 +19,9 @@ struct VideoDetailView: View {
         ScrollView {
             if let v = lib.item(id) {
                 VStack(alignment: .leading, spacing: 22) {
-                    Button { playing = v } label: {
+                    Button { if !v.file.isEmpty { playing = v } } label: {
                         ZStack {
-                            Thumb(file: v.file).frame(height: 210).clipped()
+                            if v.file.isEmpty { Color.statDark } else { Thumb(file: v.file).frame(height: 210).clipped() }
                             Image(systemName: "play.fill").font(.system(size: 24)).foregroundStyle(.white).frame(width: 60, height: 60).background(Circle().fill(.black.opacity(0.45)))
                         }
                         .frame(maxWidth: .infinity).frame(height: 210)
@@ -42,9 +42,18 @@ struct VideoDetailView: View {
                             .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.orange.opacity(0.12)))
                             .appear(0.06)
                     }
+                    if v.file.isEmpty {
+                        Label("这次训练没有录视频，只保存了训练数据。", systemImage: "video.slash").font(.system(size: 15.5)).foregroundStyle(Color.sub).appear(0.08)
+                    } else {
                     section("观看", 0.08) {
                         row("play.rectangle.fill", .blue, "录制的视频", v.analyzed && !v.players.isEmpty ? "完整原视频 · 带球速和回合进度" : "完整原视频") { playing = v }
-                        row("square.3.layers.3d", .pink, "AI 实时播放", "边播边分析，球场、落点、计分板、垫正反等图层随时开关") { live = v }
+                        row("square.3.layers.3d", .pink, "AI 实时播放", {
+                            switch OverlayTimeline.status(v, rightHanded: lib.rightHanded) {
+                            case true?: return "已分析好，打开即播 · 球场、落点、垫正反等图层随时开关"
+                            case false?: return "持拍手、双打站位或 App 版本变了，这次边播边分析 · 可在右上角重新分析"
+                            case nil: return "边播边分析，球场、落点、计分板、垫正反等图层随时开关"
+                            }
+                        }()) { live = v }
                         row("square.and.arrow.down.on.square", .cyan, "导出带图层的视频", "选好图层，生成一段新视频存进相册") { exporting = v }
                         if let k = v.keptFile {
                             row("scissors", .orange, "有效部分合集", "去掉捡球和空档 · \(v.rallies.count) 个回合") { clip = Library.url(k) }
@@ -60,17 +69,19 @@ struct VideoDetailView: View {
                     if !(v.analyzed && v.players.isEmpty) {
                         section("AI", 0.12) {
                             MadeRow(id: v.id, kind: .reel, path: $path)
-                            MadeRow(id: v.id, kind: .coach, path: $path)
+                            if v.doubles { row("figure.tennis", .gray, "AI 教练讲解", "目前只支持单打视频") {} .disabled(true).opacity(0.6) }
+                            else { MadeRow(id: v.id, kind: .coach, path: $path) }
                         }
                     }
                     section("数据", 0.16) {
                         if v.analyzed && !v.players.isEmpty {
                             row("chart.bar.fill", Color.okGreen, "统计", "每个人的击球、正反手、发球、成功率、球速、跑动") { path.append(.stats(v.id)) }
                             row("checklist", .orange, "核对击球人", v.shotsChecked == true ? "已核对过 · 可以继续改" : "逐拍查看、修改击球人") { path.append(.verify(v.id)) }
-                            row("person.2.fill", .teal, "标记人物", (v.doubles ? "双打" : "单打") + " · 找到 \(v.players.count) 人") { path.append(.tag(v.id)) }
+                            row("person.2.fill", .teal, "每位球员", (v.doubles ? "双打" : "单打") + " · \(v.players.count) 人 · 教练报告、改名") { path.append(.tag(v.id)) }
                         } else {
                             row("wand.and.stars", .indigo, "分析这个视频", "找出回合、每个人的击球和球速") { Analyzer.start(v.id, lib: lib) }
                         }
+                    }
                     }
                 }
                 .padding(16)
@@ -78,6 +89,11 @@ struct VideoDetailView: View {
         }
         .contentMargins(.bottom, 60, for: .scrollContent)
         .background(Color.group)
+        .task(id: id) {
+            guard let v0 = lib.item(id), let n = v0.overlayFile, v0.overlayMeta == nil else { return }
+            guard let meta = await Task.detached(priority: .utility, operation: { OverlayTimeline.read(n)?.meta }).value, var v = lib.item(id) else { return }
+            v.overlayMeta = meta; lib.upsert(v)
+        }
         .navigationTitle("视频详情").navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
         .toolbar {
@@ -121,8 +137,8 @@ struct VideoDetailView: View {
             HStack(spacing: 10) {
                 mini("AI 提示", "\(v.cues)")
                 mini("击球", "\(v.shots.count)")
-                mini("正手", "\(s.forehand.count)")
-                mini("反手", "\(s.backhand.count)")
+                mini("正手", "\(v.analyzed ? v.shots.filter { $0.category == "forehand" }.count : s.forehand.count)")
+                mini("反手", "\(v.analyzed ? v.shots.filter { $0.category == "backhand" }.count : s.backhand.count)")
             }
         }
     }
@@ -259,7 +275,7 @@ struct AnalysisStrip: View {
         } else if job.isPaused {
             HStack(spacing: 12) {
                 Image(systemName: "pause.circle").font(.system(size: 22)).foregroundStyle(Color.sub)
-                Text("分析已暂停，稍后自动继续").font(.system(size: 15.5, weight: .semibold)).foregroundStyle(Color.sub)
+                Text("分析已暂停，回到 App 后会从头重新分析").font(.system(size: 15.5, weight: .semibold)).foregroundStyle(Color.sub)
                 Spacer(minLength: 0)
             }
             .padding(12)

@@ -10,7 +10,6 @@ struct YuguAIApp: App {
     var body: some Scene {
         WindowGroup { RootView().environmentObject(lib) }
     }
-    
 }
 
 final class OrientationDelegate: NSObject, UIApplicationDelegate {
@@ -21,14 +20,21 @@ final class OrientationDelegate: NSObject, UIApplicationDelegate {
 func allowRotation() {
     OrientationDelegate.mask = .allButUpsideDown
     guard let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene else { return }
-    scene.windows.forEach { $0.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations() }
+    for w in scene.windows { var vc = w.rootViewController; while let v = vc { v.setNeedsUpdateOfSupportedInterfaceOrientations(); vc = v.presentedViewController } }
+}
+
+func preferLandscape() {
+    OrientationDelegate.mask = .landscape
+    guard let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene else { return }
+    for w in scene.windows { var vc = w.rootViewController; while let v = vc { v.setNeedsUpdateOfSupportedInterfaceOrientations(); vc = v.presentedViewController } }
+    scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscape))
 }
 
 func setLandscape(_ on: Bool) {
     OrientationDelegate.mask = on ? .landscapeRight : .portrait
     guard let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene else { return }
+    for w in scene.windows { var vc = w.rootViewController; while let v = vc { v.setNeedsUpdateOfSupportedInterfaceOrientations(); vc = v.presentedViewController } }
     scene.requestGeometryUpdate(.iOS(interfaceOrientations: OrientationDelegate.mask))
-    scene.windows.forEach { $0.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations() }
 }
 
 struct RootView: View {
@@ -49,7 +55,7 @@ struct RootView: View {
                     .zIndex(1)
             }
         }
-        .onAppear { Analyzer.resumePending(lib: lib) }
+        .onAppear { Analyzer.resumePending(lib: lib); Task.detached(priority: .utility) { _ = OverlayTimeline.engineStamp } }
         .onChange(of: phase) { _, p in
             if p == .background { MadeJob.sceneActive = false; MadeJob.stopAll(); Analyzer.pauseAll() }
             if p == .active {

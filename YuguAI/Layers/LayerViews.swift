@@ -17,6 +17,7 @@ struct LayerInfo: Identifiable {
         .init(id: 2, layer: .court, name: "球场图", icon: "rectangle.portrait.split.2x1"),
         .init(id: 3, layer: .courtLines, name: "球场线", icon: "square.grid.3x3"),
         .init(id: 4, layer: .dots, name: "落点", icon: "smallcircle.filled.circle"),
+        .init(id: 10, layer: .players, name: "球员位置", icon: "person.2.fill"),
         .init(id: 5, layer: .score, name: "计分板", icon: "rectangle.split.3x1.fill"),
         .init(id: 7, layer: .rally, name: "回合", icon: "number"),
         .init(id: 8, layer: .shots, name: "拍数", icon: "tennis.racket"),
@@ -52,7 +53,7 @@ struct LayerBar: View {
 struct LayerCanvas: View {
     @ObservedObject var runner: SessionRunner
     let layers: OverlayLayers
-    let overlay = AppOverlay()
+    @State private var overlay = AppOverlay()
     var body: some View {
         GeometryReader { g in
             let vh = min(g.size.height, g.size.width * 9 / 16), vw = vh * 16 / 9
@@ -64,6 +65,10 @@ struct LayerCanvas: View {
                     f.rightHanded = runner.rightHanded
                     ctx.withCGContext { cg in
                         cg.translateBy(x: ox, y: oy); cg.scaleBy(x: vw / 1280, y: vh / 720)
+                        overlay.doubles = runner.doubles; overlay.stepTime = runner.demo.time
+                        let ps = runner.player?.currentItem?.presentationSize ?? .zero
+                        overlay.imageMap = AppOverlay.imageMap(video: ps.width > 0 ? ps : CGSize(width: 1280, height: 720),
+                                                               area: CGRect(origin: .zero, size: g.size), box: CGRect(x: ox, y: oy, width: vw, height: vh))
                         overlay.draw(cg, layers, f, tutor: runner.tutorState)
                     }
                 }
@@ -77,8 +82,18 @@ struct LivePlayView: View {
     let item: VideoItem
     @State var round = 0
     @Environment(\.dismiss) var dismiss
+    private let tl: OverlayTimeline?
+    init(item: VideoItem) {
+        self.item = item
+        let u = UserDefaults.standard
+        tl = OverlayTimeline.load(item, rightHanded: u.object(forKey: "rightHanded") == nil ? true : u.bool(forKey: "rightHanded"))
+    }
     var body: some View {
-        LivePlayRound(item: item, again: { round += 1 }, done: { setLandscape(false); dismiss() }).id(round)
+        Group {
+            if let tl { TimelinePlayRound(item: item, tl: tl, done: { setLandscape(false); dismiss() }) }
+            else { LivePlayRound(item: item, again: { round += 1 }, done: { setLandscape(false); dismiss() }).id(round) }
+        }
+            .onAppear { preferLandscape(); DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { preferLandscape() } }
     }
 }
 
@@ -132,7 +147,7 @@ struct LivePlayRound: View {
         }
         .persistentSystemOverlays(.hidden)
         .defersSystemGestures(on: .all)
-        .onAppear { allowRotation(); Awake.hold(); runner.splitOn = lib.layers.contains(.cue); runner.callOn = lib.layers.contains(.call) }
+        .onAppear { Awake.hold(); runner.splitOn = lib.layers.contains(.cue); runner.callOn = lib.layers.contains(.call) }
         .onChange(of: lib.layers) { _, l in runner.splitOn = l.contains(.cue); runner.callOn = l.contains(.call) }
         .onDisappear {
             Awake.release()
@@ -190,15 +205,18 @@ struct LivePlayRound: View {
     func start(_ item: VideoItem, layers: OverlayLayers, rh: Bool, mph: Bool, lib: Library) {
         guard progress == nil else { return }
         progress = 0; message = nil
+        let heavy = OverlayTimeline.load(item, rightHanded: rh) == nil
         task = Task {
-            queued = true
-            MadeJob.foreground()
-            do { try await HeavyGate.shared.acquire() } catch {
-                MadeJob.background(lib: lib)
-                queued = false; progress = nil; message = "已停止"
-                return
+            if heavy {
+                queued = true
+                MadeJob.foreground()
+                do { try await HeavyGate.shared.acquire() } catch {
+                    MadeJob.background(lib: lib)
+                    queued = false; progress = nil; message = "已停止"
+                    return
+                }
+                queued = false
             }
-            queued = false
             Awake.hold()
             do {
                 let u = try await Self.render(item, layers: layers, rh: rh, mph: mph) { p in Task { @MainActor in if self.progress != nil { self.progress = p } } }
@@ -210,8 +228,7 @@ struct LivePlayRound: View {
             }
             progress = nil
             Awake.release()
-            await HeavyGate.shared.release()
-            MadeJob.background(lib: lib)
+            if heavy { await HeavyGate.shared.release(); MadeJob.background(lib: lib) }
         }
     }
     func stop() { task?.cancel() }
@@ -231,11 +248,15 @@ struct LivePlayRound: View {
         guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw Fail(errorDescription: "视频里没有画面") }
         let fps = Double(try await track.load(.nominalFrameRate)), size = try await track.load(.naturalSize)
         let total = max(1, CMTimeGetSeconds(try await asset.load(.duration)))
-        let engine = try await Engine(modelsDir: EnginePaths.models)
-        var tutor: Tutor?
-        if let tm = TutorModels(path: EnginePaths.tutor + "/tutor.json") { tutor = Tutor(models: tm, lefty: !rh) }
-        let p = Processor(engine: engine, rightHanded: rh, mph: mph, fps: fps, size: size, tutor: tutor, doubles: item.doubles, demoID: "board")
-        engine.wantPose = true
+        let tl = OverlayTimeline.load(item, rightHanded: rh)
+        var p: Processor?
+        if tl == nil {
+            let engine = try await Engine(modelsDir: EnginePaths.models)
+            var tutor: Tutor?
+            if let tm = TutorModels(path: EnginePaths.tutor + "/tutor.json") { tutor = Tutor(models: tm, lefty: !rh) }
+            p = Processor(engine: engine, rightHanded: rh, mph: mph, fps: fps, size: size, tutor: tutor, doubles: item.doubles, demoID: "board")
+            engine.wantPose = true
+        }
         let reader = try AVAssetReader(asset: asset)
         let out = AVAssetReaderTrackOutput(track: track, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
         out.alwaysCopiesSampleData = false
@@ -253,18 +274,29 @@ struct LivePlayRound: View {
         w.add(vin); w.startWriting(); w.startSession(atSourceTime: .zero)
         let ci = CIContext(options: [.cacheIntermediates: false])
         let overlay = AppOverlay()
+        overlay.doubles = item.doubles
         let stride = Engine.stride(fps: fps)
         var frame = DemoFrame(), ts: TutorState?
         var i = 0
         while !Task.isCancelled, let sb = out.copyNextSampleBuffer(), let pb = CMSampleBufferGetImageBuffer(sb) {
             defer { i += 1 }
             let t = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sb))
-            if fps <= 60 || i % max(1, Int((fps / 60).rounded())) == 0 { await p.addFrame(pb, time: t) }
-            if i % stride == 0 {
-                let r = await p.step(pb, index: i, time: t)
-                if let s = r.3 { ts = s }
-                await p.settle()
-                frame = await p.demoFrame()
+            if let tl {
+                let fr = tl.frame(at: t, shots: shotsShown(item.shots, from: item.unit), rightHanded: rh, mph: mph)
+                frame = fr.frame; ts = fr.tutor; overlay.score = fr.score; overlay.stepTime = fr.stepTime
+                if layers.contains(.score), let i = tl.index(at: t), let sc = fr.score {
+                    let sd = tl.sides(at: i)
+                    overlay.scoreNames = [OverlayTimeline.cardName(sc.aNear ? sd.near : sd.far, players: item.players) ?? "选手 A",
+                                          OverlayTimeline.cardName(sc.aNear ? sd.far : sd.near, players: item.players) ?? "选手 B"]
+                }
+            } else if let p {
+                if fps <= 60 || i % max(1, Int((fps / 60).rounded())) == 0 { await p.addFrame(pb, time: t) }
+                if i % stride == 0 {
+                    let r = await p.step(pb, index: i, time: t)
+                    if let s = r.3 { ts = s }
+                    await p.settle()
+                    frame = await p.demoFrame(); overlay.stepTime = frame.time
+                }
             }
             while !vin.isReadyForMoreMediaData { try? await Task.sleep(nanoseconds: 2_000_000) }
             guard let pool = ad.pixelBufferPool else { continue }
@@ -282,7 +314,9 @@ struct LivePlayRound: View {
                let cg = CGContext(data: base, width: W, height: H, bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(ob), space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                   bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue) {
                 cg.translateBy(x: 0, y: CGFloat(H)); cg.scaleBy(x: 1, y: -1)
-                cg.translateBy(x: dx, y: dy); cg.scaleBy(x: fit.extent.width / 1280, y: fit.extent.height / 720)
+                cg.scaleBy(x: CGFloat(W) / 1280, y: CGFloat(H) / 720)
+                let out = CGRect(x: 0, y: 0, width: W, height: H)
+                overlay.imageMap = AppOverlay.imageMap(video: img.extent.size, area: out, box: out)
                 var f = frame; f.time = max(f.time, t); f.rightHanded = rh
                 overlay.draw(cg, layers, f, tutor: ts)
             }

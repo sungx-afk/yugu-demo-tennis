@@ -1,3 +1,4 @@
+import Accelerate
 import AVFoundation
 import Foundation
 import SwiftUI
@@ -28,6 +29,10 @@ struct PlayerInfo: Codable, Identifiable {
     var cropFile: String?
     var stats = PersonStats()
     var seenSteps = 0
+    var rosterID: String?
+    var suggest: String?
+    var appearance: [Float]?
+    var near: Bool?
 }
 
 struct RallyClip: Codable, Identifiable {
@@ -55,6 +60,8 @@ struct VideoItem: Codable, Identifiable {
     var cues = 0
     var coachFile: String?
     var trackFile: String?
+    var overlayFile: String?
+    var overlayMeta: String?
     var reelFile: String?
     var manualTitle: Bool?
     var shotCrops: [String?]?
@@ -79,7 +86,11 @@ struct VideoItem: Codable, Identifiable {
     @Published var mph = false { didSet { UserDefaults.standard.set(mph, forKey: "mph") } }
     @Published var voiceOn = true { didSet { UserDefaults.standard.set(voiceOn, forKey: "voiceOn") } }
     @Published var recordTraining = true { didSet { UserDefaults.standard.set(recordTraining, forKey: "recordTraining") } }
-    @Published var layers: OverlayLayers = [.cue, .call, .path, .speed] { didSet { UserDefaults.standard.set(layers.rawValue, forKey: "layers3") } }
+    @Published var youSide = -1 { didSet { UserDefaults.standard.set(youSide, forKey: "youSide") } }
+    nonisolated static var youSideSetting: Int { UserDefaults.standard.object(forKey: "youSide") == nil ? -1 : UserDefaults.standard.integer(forKey: "youSide") }
+    @Published var roster: [RosterPlayer] = []
+    private var rosterStore: URL { Self.dir.appendingPathComponent("roster.json") }
+    @Published var layers: OverlayLayers = [.cue, .call, .path, .speed, .players] { didSet { UserDefaults.standard.set(layers.rawValue, forKey: "layers3") } }
     nonisolated static let dir: URL = {
         let d = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("library", isDirectory: true)
         try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
@@ -94,7 +105,11 @@ struct VideoItem: Codable, Identifiable {
         mph = u.bool(forKey: "mph")
         if u.object(forKey: "voiceOn") != nil { voiceOn = u.bool(forKey: "voiceOn") }
         if u.object(forKey: "recordTraining") != nil { recordTraining = u.bool(forKey: "recordTraining") }
-        if u.object(forKey: "layers3") != nil { layers = OverlayLayers(rawValue: u.integer(forKey: "layers3")) }
+        youSide = Library.youSideSetting
+        if u.object(forKey: "layers3") != nil {
+            layers = OverlayLayers(rawValue: u.integer(forKey: "layers3"))
+            if !u.bool(forKey: "layersPlayersAdded") { layers.insert(.players); u.set(true, forKey: "layersPlayersAdded") }
+        }
         else {
             var l: OverlayLayers = layers
             if let old = (u.object(forKey: "layers2") ?? u.object(forKey: "layers")) as? Int { l = OverlayLayers(rawValue: old); if l.contains(.cue) { l.insert(.call) } }
@@ -111,6 +126,107 @@ struct VideoItem: Codable, Identifiable {
                 }
                 return v
             }
+        }
+        if let d = try? Data(contentsOf: rosterStore), let r = try? JSONDecoder().decode([RosterPlayer].self, from: d) { roster = r }
+        cleanCameraLeftovers()
+    }
+    func saveRoster() { if let d = try? JSONEncoder().encode(roster) { try? d.write(to: rosterStore) } }
+
+    func assignRoster(_ v: inout VideoItem) {
+        let vec = Dictionary(uniqueKeysWithValues: v.players.filter { $0.rosterID == nil }.compactMap { p in p.appearance.map { (p.id, $0) } })
+        guard !vec.isEmpty else { return }
+        for (pid, m) in Roster.match(vec, roster: roster) {
+            guard let k = v.players.firstIndex(where: { $0.id == pid }) else { continue }
+            v.players[k].suggest = nil
+            switch m {
+            case .same(let u):
+                if let r = roster.firstIndex(where: { $0.id == u }) {
+                    roster[r].vector = Roster.blend(roster[r].vector, vec[pid]!, weightOld: Float(min(roster[r].sessions, 5)))
+                    roster[r].sessions += 1; roster[r].lastSeen = Date()
+                    v.players[k].rosterID = u.uuidString; v.players[k].name = roster[r].name
+                }
+            case .suggest(let u):
+                v.players[k].suggest = u.uuidString
+                fallthrough
+            case .new:
+                let p = RosterPlayer(name: Roster.freshName(taken: Set(roster.map(\.name)), seed: roster.count + pid), vector: vec[pid]!)
+                roster.append(p); v.players[k].rosterID = p.id.uuidString; v.players[k].name = p.name
+            }
+        }
+        saveRoster()
+    }
+    func carryRoster(from old: VideoItem, to v: inout VideoItem) {
+        let olds = old.players.filter { $0.rosterID != nil && $0.appearance != nil }
+        let news = v.players.indices.filter { v.players[$0].appearance != nil }
+        guard !olds.isEmpty, !news.isEmpty else { return }
+        func cos(_ a: [Float], _ b: [Float]) -> Float { guard a.count == b.count else { return -1 }; var r: Float = 0; vDSP_dotpr(a, 1, b, 1, &r, vDSP_Length(a.count)); return r }
+        let S = news.map { k in olds.map { cos(v.players[k].appearance!, $0.appearance!) } }
+        var best: [(Int, Int)] = [], bestSum: Float = -1, used = [Bool](repeating: false, count: olds.count), cur: [(Int, Int)] = []
+        func go(_ i: Int, _ sum: Float) {
+            if i == news.count { if sum > bestSum { bestSum = sum; best = cur }; return }
+            go(i + 1, sum)
+            for j in olds.indices where !used[j] && S[i][j] >= 0.8 { used[j] = true; cur.append((i, j)); go(i + 1, sum + S[i][j]); cur.removeLast(); used[j] = false }
+        }
+        go(0, 0)
+        for (i, j) in best {
+            let k = news[i], u = olds[j].rosterID!
+            guard let r = roster.firstIndex(where: { $0.id.uuidString == u }) else { continue }
+            v.players[k].rosterID = u; v.players[k].name = roster[r].name; v.players[k].suggest = olds[j].suggest
+            roster[r].sessions += 1; roster[r].lastSeen = Date()
+        }
+        saveRoster()
+    }
+    func releaseRoster(_ v: VideoItem) {
+        for p in v.players { if let u = p.rosterID, let r = roster.firstIndex(where: { $0.id.uuidString == u }) { roster[r].sessions = max(0, roster[r].sessions - 1) } }
+    }
+    func confirmSuggestion(_ id: UUID, pid: Int) {
+        guard var v = item(id), let k = v.players.firstIndex(where: { $0.id == pid }), let u = v.players[k].suggest,
+              let t = roster.firstIndex(where: { $0.id.uuidString == u }) else { return }
+        if let old = v.players[k].rosterID, old != u, !items.contains(where: { $0.id != id && $0.players.contains { $0.rosterID == old } }) { roster.removeAll { $0.id.uuidString == old } }
+        guard let t2 = roster.firstIndex(where: { $0.id.uuidString == u }) else { return }
+        _ = t
+        if let a = v.players[k].appearance { roster[t2].vector = Roster.blend(roster[t2].vector, a, weightOld: Float(min(roster[t2].sessions, 5))) }
+        roster[t2].sessions += 1; roster[t2].lastSeen = Date()
+        v.players[k].rosterID = u; v.players[k].suggest = nil; v.players[k].name = roster[t2].name
+        saveRoster(); upsert(v)
+    }
+    func rejectSuggestion(_ id: UUID, pid: Int) {
+        guard var v = item(id), let k = v.players.firstIndex(where: { $0.id == pid }) else { return }
+        v.players[k].suggest = nil; upsert(v)
+    }
+    @discardableResult func renamePlayer(_ id: UUID, pid: Int, name: String, isMe: Bool) -> Bool {
+        guard var v = item(id), let k = v.players.firstIndex(where: { $0.id == pid }) else { return false }
+        let nm = name.trimmingCharacters(in: .whitespaces)
+        if let u = v.players[k].rosterID, let r = roster.firstIndex(where: { $0.id.uuidString == u }) {
+            if !nm.isEmpty, roster.contains(where: { $0.name == nm && $0.id.uuidString != u }) { return false }
+            if !nm.isEmpty { roster[r].name = nm }
+            if isMe { for j in roster.indices { roster[j].isMe = j == r } } else if roster[r].isMe { roster[r].isMe = false }
+            saveRoster()
+            let shown = roster[r].name
+            for i in items.indices { for j in items[i].players.indices where items[i].players[j].rosterID == u { items[i].players[j].name = shown } }
+            save()
+        } else if !nm.isEmpty {
+            v.players[k].name = nm; upsert(v)
+        }
+        return true
+    }
+    func isMe(_ p: PlayerInfo) -> Bool { p.rosterID.map { u in roster.first { $0.id.uuidString == u }?.isMe ?? false } ?? false }
+    func cleanCameraLeftovers() {
+        let fm = FileManager.default
+        let docs = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        guard let names = try? fm.contentsOfDirectory(atPath: docs.path) else { return }
+        func size(_ u: URL) -> Int { (try? fm.attributesOfItem(atPath: u.path)[.size] as? Int) ?? -1 }
+        let libSizes = Set(((try? fm.contentsOfDirectory(atPath: Self.dir.path)) ?? []).filter { $0.hasSuffix(".mp4") || $0.hasSuffix(".mov") }.map { size(Self.url($0)) })
+        for n in names where n.hasPrefix("camera_") && n.hasSuffix(".mp4") {
+            let u = docs.appendingPathComponent(n), sz = size(u)
+            guard sz > 0 else { continue }
+            if libSizes.contains(sz) { try? fm.removeItem(at: u); continue }
+            let name = "rec_" + n.dropFirst("camera_".count)
+            guard (try? fm.moveItem(at: u, to: Self.url(name))) != nil else { continue }
+            let made = (try? fm.attributesOfItem(atPath: Self.url(name).path)[.creationDate] as? Date) ?? Date()
+            var v = VideoItem(title: autoTitle(made, "录制"), file: name)
+            v.date = made
+            upsert(v)
         }
     }
     nonisolated static func url(_ name: String) -> URL { dir.appendingPathComponent(name) }
@@ -204,6 +320,18 @@ extension VideoItem {
             }
         }
     }
+}
+
+nonisolated func showMph() -> Bool { UserDefaults.standard.bool(forKey: "mph") }
+nonisolated func unitName() -> String { showMph() ? "英里/时" : "公里/时" }
+nonisolated func speedShown(_ v: Int?, from unit: String) -> Int? {
+    guard let v else { return nil }
+    let stored = unit == "mph", want = showMph()
+    return stored == want ? v : Int((Double(v) * (want ? 0.621371 : 1.609344)).rounded())
+}
+nonisolated func shotsShown(_ shots: [ShotRecord], from unit: String) -> [ShotRecord] {
+    guard (unit == "mph") != showMph() else { return shots }
+    return shots.map { var s = $0; s.speed = speedShown(s.speed, from: unit); return s }
 }
 
 func autoTitle(_ d: Date, _ kind: String) -> String {

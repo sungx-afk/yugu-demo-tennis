@@ -27,6 +27,10 @@
 		E4BD1205AA44EC221373F0F8 /* AppMain.swift in Sources */ = {isa = PBXBuildFile; fileRef = 22E3F23FCCCA737370B38A57 /* AppMain.swift */; };
 		E4DDD1655D3AB4F878AB3A49 /* MeViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3E04C1BE2E697E9EAAA0A1B /* MeViews.swift */; };
 		FA16E36319F95457B79A763F /* Coach.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D772F78EC583F00D645326A /* Coach.swift */; };
+		AF162C02ED6646FFB0826A7C /* OverlayTimeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52B7F08BC65242709AA8FF8D /* OverlayTimeline.swift */; };
+		B5E8031055CD4CB39DA53F80 /* PlaybackViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = C711BD92FEF7490A89B38883 /* PlaybackViews.swift */; };
+		C251547CC4094E6CA0139CBE /* PlayerScreens.swift in Sources */ = {isa = PBXBuildFile; fileRef = 474DCF8429CC4DD0AB9794F0 /* PlayerScreens.swift */; };
+		6345708A34C54A62B3CB8642 /* RadarTracker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43BD8578F7C2428194CBD0E0 /* RadarTracker.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -65,6 +69,10 @@
 		DE8DEFA5F3915FC4AA845458 /* SpeedExport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeedExport.swift; sourceTree = "<group>"; };
 		E123C41A954EC506418BF725 /* VerifyView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VerifyView.swift; sourceTree = "<group>"; };
 		F21E8AB8B772FD5865389B71 /* Library.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Library.swift; sourceTree = "<group>"; };
+		52B7F08BC65242709AA8FF8D /* OverlayTimeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OverlayTimeline.swift; sourceTree = "<group>"; };
+		C711BD92FEF7490A89B38883 /* PlaybackViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackViews.swift; sourceTree = "<group>"; };
+		474DCF8429CC4DD0AB9794F0 /* PlayerScreens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerScreens.swift; sourceTree = "<group>"; };
+		43BD8578F7C2428194CBD0E0 /* RadarTracker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RadarTracker.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -95,6 +103,10 @@
 				DE8DEFA5F3915FC4AA845458 /* SpeedExport.swift */,
 				E123C41A954EC506418BF725 /* VerifyView.swift */,
 				1EA59CDE47E7BF1FFD9A3B04 /* VideoViews.swift */,
+				52B7F08BC65242709AA8FF8D /* OverlayTimeline.swift */,
+				C711BD92FEF7490A89B38883 /* PlaybackViews.swift */,
+				474DCF8429CC4DD0AB9794F0 /* PlayerScreens.swift */,
+				43BD8578F7C2428194CBD0E0 /* RadarTracker.swift */,
 			);
 			path = Videos;
 			sourceTree = "<group>";
@@ -291,6 +303,10 @@
 				90368EF69AD00DAEC0E22C52 /* TrainViews.swift in Sources */,
 				E0E8F18F1D67EC7180FEABE4 /* VerifyView.swift in Sources */,
 				2D48184D9ED10D1289434631 /* VideoViews.swift in Sources */,
+				AF162C02ED6646FFB0826A7C /* OverlayTimeline.swift in Sources */,
+				B5E8031055CD4CB39DA53F80 /* PlaybackViews.swift in Sources */,
+				C251547CC4094E6CA0139CBE /* PlayerScreens.swift in Sources */,
+				6345708A34C54A62B3CB8642 /* RadarTracker.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

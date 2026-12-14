@@ -67,7 +67,7 @@ struct VerifyView: View {
             .frame(width: 54, height: 72).clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(color(pid), lineWidth: 2.5))
             VStack(alignment: .leading, spacing: 3) {
-                Text(shotName(s.category) + (s.speed.map { " · \($0) \(v.unit == "mph" ? "英里/时" : "公里/时")" } ?? "")).font(.system(size: 16.5, weight: .semibold))
+                Text(shotName(s.category) + (speedShown(s.speed, from: v.unit).map { " · \($0) \(unitName())" } ?? "")).font(.system(size: 16.5, weight: .semibold))
                 Text(timeText(s.time) + " · " + (s.nearHitter ? "近端" : "远端")).font(.system(size: 14.5)).foregroundStyle(Color.sub)
             }
             Spacer(minLength: 0)

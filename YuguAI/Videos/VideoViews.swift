@@ -18,7 +18,7 @@ struct PickedMovie: Transferable {
     }
 }
 
-enum VRoute: Hashable { case detail(UUID), reanalyze(UUID), tag(UUID), clips(UUID), stats(UUID), coach(UUID), reel(UUID), verify(UUID) }
+enum VRoute: Hashable { case detail(UUID), reanalyze(UUID), tag(UUID), clips(UUID), stats(UUID), coach(UUID), reel(UUID), verify(UUID), player(UUID, Int) }
 
 struct VideosTab: View {
     @EnvironmentObject var lib: Library
@@ -65,7 +65,8 @@ struct VideosTab: View {
                 switch r {
                 case .detail(let id): VideoDetailView(id: id, path: $path)
                 case .reanalyze(let id): UploadOptionsView(id: id, path: $path)
-                case .tag(let id): TagPlayersView(id: id, path: $path)
+                case .tag(let id): PlayersView(id: id, path: $path)
+                case .player(let id, let pid): PlayerReportView(id: id, pid: pid)
                 case .clips(let id): ClipsView(id: id)
                 case .stats(let id): StatsView(id: id)
                 case .coach(let id): MadeVideoView(id: id, kind: .coach)
@@ -88,7 +89,9 @@ struct VideosTab: View {
     func card(_ v: VideoItem) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             ZStack(alignment: .topLeading) {
-                Thumb(file: v.keptFile ?? v.file).frame(height: 190).clipped()
+                if v.file.isEmpty {
+                    ZStack { Color.statDark; Image(systemName: "figure.tennis").font(.system(size: 40, weight: .semibold)).foregroundStyle(Color.lime.opacity(0.8)) }.frame(height: 190)
+                } else { Thumb(file: v.keptFile ?? v.file).frame(height: 190).clipped() }
                 HStack {
                     Text(timeText(v.duration)).font(.system(size: 15.5, weight: .semibold).monospacedDigit()).foregroundStyle(.white).padding(.horizontal, 10).padding(.vertical, 6).glass(14, dark: true)
                     Spacer()
@@ -143,7 +146,9 @@ struct Thumb: View {
     let file: String
     @State var img: UIImage?
     var body: some View {
-        ZStack { Color(white: 0.15); if let img { Image(uiImage: img).resizable().scaledToFill() } }
+        Color(white: 0.15)
+            .overlay { if let img { Image(uiImage: img).resizable().scaledToFill() } }
+            .clipped()
             .task(id: file) {
                 let g = AVAssetImageGenerator(asset: AVURLAsset(url: Library.url(file)))
                 g.appliesPreferredTrackTransform = true; g.maximumSize = CGSize(width: 800, height: 800)
@@ -192,6 +197,7 @@ struct AddVideoSheet: View {
             Task {
                 if let m = try? await p.loadTransferable(type: PickedMovie.self) {
                     await uprightCopy(m.url)
+                    await cropBars(m.url)
                     var v = VideoItem(title: "", file: m.url.lastPathComponent)
                     if let d = await videoDate(m.url) { v.date = d }
                     if let d = try? await AVURLAsset(url: m.url).load(.duration) { v.duration = CMTimeGetSeconds(d) }
@@ -252,9 +258,9 @@ struct RecordView: View {
             setLandscape(false)
             guard let u else { done(nil); return }
             let name = "rec_\(Int(Date().timeIntervalSince1970)).mp4"
-            try? FileManager.default.copyItem(at: u, to: Library.url(name))
+            try? FileManager.default.moveItem(at: u, to: Library.url(name))
             var v = VideoItem(title: autoTitle(Date(), "录制"), file: name)
-            v.duration = tick
+            v.duration = (try? await AVURLAsset(url: Library.url(name)).load(.duration)).map { CMTimeGetSeconds($0) } ?? tick
             lib.upsert(v)
             done(v.id)
         }
@@ -269,6 +275,7 @@ struct UploadOptionsView: View {
     @State var cut = true
     @State var mode = 0
     @State var portrait = false
+    @State var confirmReset = false
     var title = "重新分析"
     var body: some View {
         ScrollView {
@@ -297,11 +304,8 @@ struct UploadOptionsView: View {
                 }
                 .background(RoundedRectangle(cornerRadius: 20).fill(Color.card))
                 Button {
-                    guard var v = lib.item(id) else { return }
-                    v.keepValid = keep; v.cutRallies = cut; v.playMode = mode
-                    lib.upsert(v)
-                    Analyzer.restart(id, lib: lib)
-                    path.removeLast()
+                    guard let v = lib.item(id) else { return }
+                    if v.shotsChecked == true { confirmReset = true } else { go() }
                 } label: {
                     Text("开始分析").font(.system(size: 17, weight: .bold)).foregroundStyle(Color(.systemBackground)).frame(maxWidth: .infinity).frame(height: 56).background(Capsule().fill(Color.primary))
                 }
@@ -319,6 +323,17 @@ struct UploadOptionsView: View {
             portrait = abs(r.height) > abs(r.width)
         }
         .toolbar(.hidden, for: .tabBar)
+        .confirmationDialog("重新分析会重新识别每一拍", isPresented: $confirmReset, titleVisibility: .visible) {
+            Button("继续重新分析", role: .destructive) { go() }
+            Button("取消", role: .cancel) {}
+        } message: { Text("核对过的击球人会重置；球员名字会按外貌重新对上（认不准的会给新名字）。") }
+    }
+    func go() {
+        guard var v = lib.item(id) else { return }
+        v.keepValid = keep; v.cutRallies = cut; v.playMode = mode
+        lib.upsert(v)
+        Analyzer.restart(id, lib: lib)
+        path.removeLast()
     }
     func row(_ icon: String, _ c: Color, _ a: String, _ d: String, _ b: Binding<Bool>) -> some View {
         HStack(spacing: 14) {
@@ -328,54 +343,6 @@ struct UploadOptionsView: View {
             Toggle("", isOn: b).labelsHidden().tint(Color.okGreen)
         }
         .padding(.horizontal, 14).padding(.vertical, 12)
-    }
-}
-
-struct TagPlayersView: View {
-    @EnvironmentObject var lib: Library
-    let id: UUID
-    @Binding var path: [VRoute]
-    @State var names: [Int: String] = [:]
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                if let v = lib.item(id) {
-                    Text("找到 \(v.players.count) 位球员").font(.system(size: 28, weight: .heavy))
-                    Text("给每个人起个名字，统计会按人分开").font(.system(size: 16)).foregroundStyle(Color.sub)
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                        ForEach(v.players) { p in
-                            VStack(spacing: 10) {
-                                ZStack(alignment: .topLeading) {
-                                    Color.field.frame(height: 220)
-                                        .overlay { if let f = p.cropFile, let img = UIImage(contentsOfFile: Library.url(f).path) { Image(uiImage: img).resizable().scaledToFill() } }
-                                        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                                    Text("球员 \(p.id + 1)").font(.system(size: 14.5, weight: .semibold)).foregroundStyle(.white).padding(.horizontal, 10).padding(.vertical, 5).glass(12, dark: true).padding(8)
-                                }
-                                TextField("输入名字", text: Binding(get: { names[p.id] ?? p.name }, set: { names[p.id] = $0 }))
-                                    .font(.system(size: 17.5, weight: .semibold)).padding(.horizontal, 12).frame(height: 44)
-                                    .background(RoundedRectangle(cornerRadius: 12).fill(Color.field))
-                            }
-                            .padding(8).background(RoundedRectangle(cornerRadius: 24, style: .continuous).fill(Color.card))
-                            .appear(Double(p.id) * 0.08)
-                        }
-                    }
-                    if v.players.isEmpty { Text("没有找到球员：请确认手机放在底线后方，能看到整片球场。").foregroundStyle(Color.sub) }
-                    Button {
-                        guard var it = lib.item(id) else { return }
-                        for k in it.players.indices { if let n = names[it.players[k].id], !n.isEmpty { it.players[k].name = n } }
-                        lib.upsert(it); path = [.stats(id)]
-                    } label: {
-                        Text("下一步").font(.system(size: 17, weight: .bold)).foregroundStyle(Color(.systemBackground)).frame(maxWidth: .infinity).frame(height: 56).background(Capsule().fill(Color.primary))
-                    }
-                    .padding(.top, 8)
-                }
-            }
-            .padding(16)
-        }
-        .contentMargins(.bottom, 100, for: .scrollContent)
-        .background(Color.group)
-        .navigationTitle("标记人物").navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
     }
 }
 
@@ -438,7 +405,7 @@ struct StatsView: View {
         .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(dark ? Color.statDark : Color.card))
     }
     func shot(_ name: String, _ g: ShotGroup, _ unit: String) -> some View {
-        let u = unit == "mph" ? "英里/时" : "公里/时"
+        let u = unitName()
         return HStack(spacing: 16) {
             ZStack {
                 Circle().stroke(Color.okGreen.opacity(0.18), lineWidth: 9)
@@ -455,9 +422,9 @@ struct StatsView: View {
                 }
                 Divider()
                 HStack {
-                    stat("平均球速", g.avgSpeed, u)
+                    stat("平均球速", speedShown(g.avgSpeed, from: unit), u)
                     Spacer()
-                    stat("最高球速", g.topSpeed, u)
+                    stat("最高球速", speedShown(g.topSpeed, from: unit), u)
                 }
             }
         }
@@ -563,11 +530,11 @@ struct LandscapePlayer: View {
                 Spacer()
                 HStack {
                     Spacer()
-                    if let s = current, let v = s.speed {
+                    if let s = current, let v = speedShown(s.speed, from: item.unit) {
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
                             Text("\(v)").font(.system(size: 40, weight: .heavy).monospacedDigit()).foregroundStyle(Color.lime)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(item.unit == "mph" ? "英里/时" : "公里/时").font(.system(size: 14.5, weight: .semibold))
+                                Text(unitName()).font(.system(size: 14.5, weight: .semibold))
                                 Text(shotName(s.category) + (s.bounceIn.map { $0 ? " · 界内" : " · 出界" } ?? "")).font(.system(size: 14.5)).opacity(0.8)
                             }
                             .foregroundStyle(.white)
@@ -590,7 +557,7 @@ struct LandscapePlayer: View {
             .padding(.horizontal, portrait ? 12 : 20).padding(.vertical, 14)
             }
         }
-        .onAppear { allowRotation(); player.play() }
+        .onAppear { preferLandscape(); DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { preferLandscape() }; player.play() }
         .onReceive(timer) { _ in now = player.currentTime().seconds.isFinite ? player.currentTime().seconds : 0 }
         .statusBarHidden()
     }
@@ -707,19 +674,102 @@ struct FullPlayer: View {
             }
             .padding(.horizontal, 16).padding(.top, 8)
         }
-        .onAppear { allowRotation() }
+        .onAppear { preferLandscape(); DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { preferLandscape() } }
     }
 }
 
 
+func cropBars(_ url: URL) async {
+    let asset = AVURLAsset(url: url)
+    guard let t = try? await asset.loadTracks(withMediaType: .video).first, let dur = try? await asset.load(.duration), dur.seconds > 1,
+          let size = try? await t.load(.naturalSize), let tf = try? await t.load(.preferredTransform), tf.isIdentity else { return }
+    let g = AVAssetImageGenerator(asset: asset)
+    g.maximumSize = CGSize(width: 480, height: 480)
+    g.requestedTimeToleranceBefore = CMTime(seconds: 0.5, preferredTimescale: 600)
+    g.requestedTimeToleranceAfter = CMTime(seconds: 0.5, preferredTimescale: 600)
+    var ref: [Int] = [], bad: [Int] = [], tot: [Int] = [], W = 0, H = 0
+    for k in 0..<10 {
+        guard let cg = try? await g.image(at: CMTime(seconds: dur.seconds * (Double(k) + 0.5) / 10, preferredTimescale: 600)).image else { continue }
+        let w = cg.width, h = cg.height
+        var px = [UInt8](repeating: 0, count: w * h)
+        guard let ctx = CGContext(data: &px, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0) else { continue }
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+        if W == 0 {
+            W = w; H = h; bad = [Int](repeating: 0, count: w + h); tot = bad
+            ref = (0..<w).map { x in (0..<h).map { Int(px[$0 * w + x]) }.sorted()[h / 2] } + (0..<h).map { y in (0..<w).map { Int(px[y * w + $0]) }.sorted()[w / 2] }
+        }
+        guard w == W, h == H else { continue }
+        for y in 0..<h { for x in 0..<w {
+            let v = Int(px[y * w + x])
+            tot[x] += 1; tot[w + y] += 1
+            if abs(v - ref[x]) > 12 { bad[x] += 1 }
+            if abs(v - ref[w + y]) > 12 { bad[w + y] += 1 }
+        } }
+    }
+    guard W > 0 else { return }
+    func flat(_ i: Int) -> Bool { tot[i] > 0 && ref[i] < 70 && bad[i] * 100 <= tot[i] * 15 }
+    var x0 = 0, x1 = W, y0 = 0, y1 = H
+    while x0 < W / 3, flat(x0) { x0 += 1 }
+    while x1 > W * 2 / 3, flat(x1 - 1) { x1 -= 1 }
+    while y0 < H / 3, flat(W + y0) { y0 += 1 }
+    while y1 > H * 2 / 3, flat(W + y1 - 1) { y1 -= 1 }
+    let fx = Double(x0 + W - x1) / Double(W), fy = Double(y0 + H - y1) / Double(H)
+    guard fx >= 0.03 || fy >= 0.03 else { return }
+    let sx = size.width / CGFloat(W), sy = size.height / CGFloat(H)
+    let r = CGRect(x: (CGFloat(x0) * sx).rounded(.up), y: (CGFloat(y0) * sy).rounded(.up), width: (CGFloat(x1 - x0) * sx).rounded(.down), height: (CGFloat(y1 - y0) * sy).rounded(.down))
+    let rect = CGRect(x: r.minX, y: r.minY, width: CGFloat(Int(r.width) / 2 * 2), height: CGFloat(Int(r.height) / 2 * 2))
+    guard let fd = try? await t.load(.minFrameDuration) else { return }
+    let comp = AVMutableComposition(), range = CMTimeRange(start: .zero, duration: dur)
+    guard let ct = comp.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid), (try? ct.insertTimeRange(range, of: t, at: .zero)) != nil else { return }
+    for at in (try? await asset.loadTracks(withMediaType: .audio)) ?? [] {
+        if let ca = comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) { try? ca.insertTimeRange(range, of: at, at: .zero) }
+    }
+    let m = AVMutableVideoComposition()
+    m.renderSize = rect.size
+    m.frameDuration = fd.isValid && fd.seconds > 0 ? fd : CMTime(value: 1, timescale: 30)
+    let ins = AVMutableVideoCompositionInstruction(); ins.timeRange = range
+    let li = AVMutableVideoCompositionLayerInstruction(assetTrack: ct); li.setTransform(CGAffineTransform(translationX: -rect.minX, y: -rect.minY), at: .zero)
+    ins.layerInstructions = [li]; m.instructions = [ins]
+    guard let ex = AVAssetExportSession(asset: comp, presetName: AVAssetExportPresetHighestQuality) else { return }
+    let tmp = url.deletingLastPathComponent().appendingPathComponent("crop_\(url.lastPathComponent).mp4")
+    try? FileManager.default.removeItem(at: tmp)
+    ex.videoComposition = m
+    do {
+        try await ex.export(to: tmp, as: .mp4)
+        _ = try FileManager.default.replaceItemAt(url, withItemAt: tmp)
+    } catch { try? FileManager.default.removeItem(at: tmp) }
+}
+
 func uprightCopy(_ url: URL) async {
     let asset = AVURLAsset(url: url)
-    guard let t = try? await asset.loadTracks(withMediaType: .video).first, let tf = try? await t.load(.preferredTransform), !tf.isIdentity,
-          let comp = try? await AVMutableVideoComposition.videoComposition(withPropertiesOf: asset),
-          let ex = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetHighestQuality) else { return }
+    guard let t = try? await asset.loadTracks(withMediaType: .video).first, let tf = try? await t.load(.preferredTransform) else { return }
+    var src: AVAsset = asset
+    var vc: AVVideoComposition?
+    if tf.isIdentity {
+        guard let engine = try? await Engine(modelsDir: EnginePaths.models) else { return }
+        let a = await Upright.detect(asset: asset, track: t, engine: engine)
+        guard a != 0, let size = try? await t.load(.naturalSize), let dur = try? await asset.load(.duration), let fd = try? await t.load(.minFrameDuration) else { return }
+        let comp = AVMutableComposition(), range = CMTimeRange(start: .zero, duration: dur)
+        guard let ct = comp.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid), (try? ct.insertTimeRange(range, of: t, at: .zero)) != nil else { return }
+        for at in (try? await asset.loadTracks(withMediaType: .audio)) ?? [] {
+            if let ca = comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) { try? ca.insertTimeRange(range, of: at, at: .zero) }
+        }
+        let w = size.width, h = size.height
+        let rot = a == 90 ? CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: h, ty: 0) : a == 180 ? CGAffineTransform(a: -1, b: 0, c: 0, d: -1, tx: w, ty: h) : CGAffineTransform(a: 0, b: -1, c: 1, d: 0, tx: 0, ty: w)
+        let m = AVMutableVideoComposition()
+        m.renderSize = a == 180 ? size : CGSize(width: h, height: w)
+        m.frameDuration = fd.isValid && fd.seconds > 0 ? fd : CMTime(value: 1, timescale: 30)
+        let ins = AVMutableVideoCompositionInstruction(); ins.timeRange = range
+        let li = AVMutableVideoCompositionLayerInstruction(assetTrack: ct); li.setTransform(rot, at: .zero)
+        ins.layerInstructions = [li]; m.instructions = [ins]
+        src = comp; vc = m
+    } else {
+        vc = try? await AVMutableVideoComposition.videoComposition(withPropertiesOf: asset)
+    }
+    guard let vc, let ex = AVAssetExportSession(asset: src, presetName: AVAssetExportPresetHighestQuality) else { return }
     let tmp = url.deletingLastPathComponent().appendingPathComponent("upright_\(url.lastPathComponent).mp4")
     try? FileManager.default.removeItem(at: tmp)
-    ex.videoComposition = comp
+    ex.videoComposition = vc
     do {
         try await ex.export(to: tmp, as: .mp4)
         _ = try FileManager.default.replaceItemAt(url, withItemAt: tmp)

@@ -15,6 +15,7 @@ struct OverlayLayers: OptionSet, Codable, Hashable {
     static let rally = OverlayLayers(rawValue: 128)
     static let shots = OverlayLayers(rawValue: 256)
     static let call = OverlayLayers(rawValue: 512)
+    static let players = OverlayLayers(rawValue: 1024)
 }
 
 enum Draw {
@@ -35,17 +36,46 @@ enum Draw {
 }
 
 final class AppOverlay {
+    var doubles = false
+    var stepTime: Double?
+    var imageMap: CGAffineTransform = .identity
+    func ip(_ f: DemoFrame, _ x: Double, _ y: Double) -> CGPoint? { f.overlayPoint(courtX: x, courtY: y).map { $0.applying(imageMap) } }
+    static func imageMap(video: CGSize, area: CGRect, box: CGRect) -> CGAffineTransform {
+        guard video.width > 0, video.height > 0, area.width > 0, box.width > 0, box.height > 0 else { return .identity }
+        let k = min(area.width / video.width, area.height / video.height), w = video.width * k, h = video.height * k
+        let vx = area.midX - w / 2, vy = area.midY - h / 2
+        let sx = 1280 / box.width, sy = 720 / box.height
+        return CGAffineTransform(translationX: (vx - box.minX) * sx, y: (vy - box.minY) * sy).scaledBy(x: w * sx / 1280, y: h * sy / 720)
+    }
+    var scoreNames: [String]?
+    var score: OverlayTimeline.Score?
+    private let tracker = RadarTracker()
+    private var shown: [Int: (p: CGPoint, t: Double)] = [:], recent: [Int: [CGPoint]] = [:], lastRaw: [Int: CGPoint] = [:]
+    func smooth(_ key: Int, _ target: CGPoint, _ t: Double) -> CGPoint {
+        if let s = shown[key], t >= s.t, t - s.t < 0.5, hypot(target.x - s.p.x, target.y - s.p.y) < 4 {
+            if lastRaw[key] != target { recent[key, default: []].append(target); if recent[key]!.count > 7 { recent[key]!.removeFirst() }; lastRaw[key] = target }
+            let r = recent[key] ?? [target]
+            let mx = r.map(\.x).sorted()[r.count / 2], my = r.map(\.y).sorted()[r.count / 2]
+            let a = CGFloat(1 - exp(-(t - s.t) / 0.25))
+            let p = CGPoint(x: s.p.x + (mx - s.p.x) * a, y: s.p.y + (my - s.p.y) * a)
+            shown[key] = (p, t); return p
+        }
+        shown[key] = (target, t); recent[key] = [target]; lastRaw[key] = target
+        return target
+    }
+    static let idCols = [Draw.c(0x34C759), Draw.c(0x0A84FF), Draw.c(0xFF9F0A), Draw.c(0xE040FB)]
     func draw(_ cg: CGContext, _ L: OverlayLayers, _ f: DemoFrame, tutor ts0: TutorState?) {
         let t = f.time
         var ts = ts0
         ts?.time = t
         let cols = [Draw.playerA, Draw.playerB]
-        let sc = f.scoreInfo
+        let si = f.scoreInfo
+        let sc = score ?? OverlayTimeline.Score(sets: si.sets, games: si.games, points: si.points, server: si.server, aNear: si.aNear)
         func pid(_ near: Bool) -> Int { near == sc.aNear ? 0 : 1 }
         if L.contains(.courtLines), f.H != nil { courtLines(cg, f) }
         if L.contains(.dots) {
             let Z = f.shots.compactMap { s -> (t: Double, p: [Double], near: Bool)? in guard let d = s.dot, let bt = s.bounceTime else { return nil }; return (bt + 0.35, d, s.nearHitter) }
-            if let c = Z.last(where: { $0.t <= t }), t - c.t < 2.5, let p = f.overlayPoint(courtX: c.p[0], courtY: c.p[1]) {
+            if let c = Z.last(where: { $0.t <= t }), t - c.t < 2.5, let p = ip(f, c.p[0], c.p[1]) {
                 let a = min(1.0, (2.5 - (t - c.t)) / 0.4), age = t - c.t, rr = 10 + 40 * min(1, age / 0.6)
                 if age < 0.6 { cg.setStrokeColor(Draw.ball.copy(alpha: CGFloat(1 - age / 0.6))!); cg.setLineWidth(4); cg.strokeEllipse(in: CGRect(x: p.x - rr, y: p.y - rr * 0.45, width: 2 * rr, height: 0.9 * rr)) }
                 let e = CGRect(x: p.x - 11, y: p.y - 6, width: 22, height: 12)
@@ -53,7 +83,7 @@ final class AppOverlay {
                 cg.setStrokeColor(Draw.c(0xFFFFFF, CGFloat(a))); cg.setLineWidth(2); cg.strokeEllipse(in: e)
             }
         }
-        if L.contains(.score) { LockedUI.scoreCard(cg, names: ["选手 A", "选手 B"], sets: sc.sets, games: sc.games, points: sc.points, server: sc.server) }
+        if L.contains(.score) { LockedUI.scoreCard(cg, names: scoreNames ?? ["选手 A", "选手 B"], sets: sc.sets, games: sc.games, points: sc.points, server: sc.server) }
         var tagY: CGFloat = L.contains(.score) ? 112 : 30
         if L.contains(.rally) || L.contains(.shots) {
             let curR = f.shots.filter { $0.time - 0.3 <= t }.map { $0.rally }.max()
@@ -80,10 +110,12 @@ final class AppOverlay {
                     cg.fillEllipse(in: CGRect(x: p.x - r, y: p.y - r, width: 2 * r, height: 2 * r))
                 }
             }
-            if L.contains(.path), let st = ts, let c = st.call, t - c.at >= 0, t < (st.callEnd ?? c.at + 1.8) {
+            if !doubles, L.contains(.path), let st = ts, let c = st.call, let y0 = st.you, t - c.at >= 0, t < (st.callEnd ?? c.at + 1.8) {
+                let yp = smooth(10, CGPoint(x: y0.x, y: y0.y), t)
                 let side: CGFloat = (c.fh == f.rightHanded) ? 1 : -1
-                let you = rd.p(st.you?.x ?? 0, min(11.0, max(-1, st.you?.y ?? 0.9)))
-                if let pth = st.path, let o = st.opp {
+                let you = rd.p(yp.x, min(11.0, max(-1, yp.y)))
+                if let pth = st.path, let o0 = st.opp {
+                    let o = smooth(11, CGPoint(x: o0.x, y: o0.y), t)
                     let op = rd.p(o.x, min(24.77, max(12.8, o.y))), b = rd.p(pth.to.x, 0.6)
                     cg.setStrokeColor(Draw.ball); cg.setLineWidth(3); cg.setLineDash(phase: 0, lengths: [9, 9])
                     cg.move(to: op); cg.addLine(to: CGPoint(x: b.x, y: you.y)); cg.strokePath(); cg.setLineDash(phase: 0, lengths: [])
@@ -91,17 +123,34 @@ final class AppOverlay {
                 cg.setFillColor(Draw.ball.copy(alpha: 0.28)!)
                 cg.move(to: you); cg.addArc(center: you, radius: 30, startAngle: -.pi / 2, endAngle: .pi / 2, clockwise: side < 0); cg.closePath(); cg.fillPath()
             }
-            if L.contains(.path), let st = ts {
+            if doubles {
+                if let st = stepTime { tracker.step(st, f.boxes.compactMap { b in b.court.map { (b.id, Double($0.x), Double($0.y), b.side) } }) }
+                if L.contains(.players) {
+                    let fnt = Draw.font("PingFangSC-Semibold", 15)
+                    let you = Set(f.boxes.filter { $0.isYou }.map(\.id))
+                    for d in tracker.dots(at: t) where d.label >= 0 && d.label < 4 {
+                        let q = rd.p(Double(d.p.x), min(24.77, max(-1, Double(d.p.y))))
+                        cg.setAlpha(d.alpha)
+                        LockedUI.playerDot(cg, q, Self.idCols[d.label])
+                        Draw.text(cg, you.contains(d.label) ? "你" : "P\(d.label + 1)", q.x - 14, q.y + 6, fnt, Draw.c(0xFFFFFF, 0.9), align: 2)
+                        cg.setAlpha(1)
+                    }
+                }
+            } else if L.contains(.players), L.contains(.path), let st = ts {
                 let fnt = Draw.font("PingFangSC-Semibold", 15)
-                if let o = st.opp {
+                if let o0 = st.opp {
+                    let o = smooth(11, CGPoint(x: o0.x, y: o0.y), t)
                     let op = rd.p(o.x, min(24.77, max(12.8, o.y)))
                     LockedUI.playerDot(cg, op, Draw.playerB)
                     Draw.text(cg, "对手", op.x - 14, op.y + 6, fnt, Draw.c(0xFFFFFF, 0.86), align: 2)
                 }
-                let you = rd.p(st.you?.x ?? 0, min(11.0, max(-1, st.you?.y ?? 0.9)))
-                LockedUI.playerDot(cg, you, Draw.playerA)
-                Draw.text(cg, "你", you.x - 14, you.y + 6, fnt, Draw.c(0xFFFFFF, 0.94), align: 2)
-            } else {
+                if let y0 = st.you {
+                    let yp = smooth(10, CGPoint(x: y0.x, y: y0.y), t)
+                    let you = rd.p(yp.x, min(11.0, max(-1, yp.y)))
+                    LockedUI.playerDot(cg, you, Draw.playerA)
+                    Draw.text(cg, "你", you.x - 14, you.y + 6, fnt, Draw.c(0xFFFFFF, 0.94), align: 2)
+                }
+            } else if L.contains(.players), !L.contains(.path) {
                 for (pp, near) in [(f.near, true), (f.far, false)] { if let q = pp { Draw.dot(cg, rd.p(q.x, min(24.77, max(-1, q.y))), 7, cols[pid(near)]) } }
             }
             if L.contains(.speed), let s = f.shots.last(where: { $0.speed != nil && $0.time <= t }), t - s.time < 3.5, let v = s.speed {
@@ -124,7 +173,7 @@ final class AppOverlay {
         let segs: [((Double, Double), (Double, Double))] = [((-5.485, 0), (-5.485, 23.77)), ((5.485, 0), (5.485, 23.77)), ((-4.115, 0), (-4.115, 23.77)), ((4.115, 0), (4.115, 23.77)),
                     ((-5.485, 0), (5.485, 0)), ((-5.485, 23.77), (5.485, 23.77)), ((-4.115, 5.485), (4.115, 5.485)), ((-4.115, 18.285), (4.115, 18.285)), ((0, 5.485), (0, 18.285)), ((-6.4, 11.885), (6.4, 11.885))]
         cg.setStrokeColor(Draw.c(0xFFFFFF, 0.55)); cg.setLineWidth(2)
-        for (a, b) in segs { if let p = f.overlayPoint(courtX: a.0, courtY: a.1), let q = f.overlayPoint(courtX: b.0, courtY: b.1) { cg.move(to: p); cg.addLine(to: q) } }
+        for (a, b) in segs { if let p = ip(f, a.0, a.1), let q = ip(f, b.0, b.1) { cg.move(to: p); cg.addLine(to: q) } }
         cg.strokePath()
     }
 

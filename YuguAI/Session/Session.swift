@@ -37,6 +37,8 @@ actor Processor {
         self.engine = engine; self.fps = fps; self.tutor = tutor; self.demo = demoID != nil
         builder = demoID.map { DemoBuilder(id: $0, rightHanded: rightHanded, mph: mph) }
         if doubles { engine.singles = false; logic.doubles = true }
+        let ys = Library.youSideSetting
+        if doubles, ys >= 0 { engine.youSide = ys }
         logic.rightHanded = rightHanded; logic.mph = mph
         logic.fps = fps; logic.stride = Engine.stride(fps: fps); logic.frameSize = size
         logic.imageToCourt = { [engine] in engine.imageToCourt }
@@ -69,6 +71,7 @@ actor Processor {
             logic.update(obs)
             if let builder { await builder.build(obs, engine: engine, logic: logic, tutor: tutor?.state) }
             if let tutor {
+                tutor.doubles = logic.doubles; tutor.voiceSide = engine.youSide ?? 1
                 let hints = tutor.update(obs)
                 if let builder { for h in hints { builder.hint(h, t: obs.time) } }
                 tutor.check(shots: logic.shots, now: obs.time); tutor.setDots(logic.state.dots)
@@ -97,7 +100,7 @@ actor Processor {
     private func windows(time: Double) async {
         if let wp = logic.wantsPlayers {
             let bx = await engine.players(hitSide: wp.side, hitImage: wp.image)
-            logic.setPlayers(bx)
+            logic.setPlayers(bx, at: time)
             if let builder, let h = bx.first(where: { $0.isHitter }) { builder.hitter(time, h.rect) }
         }
         if let fr = logic.focusRequest {
