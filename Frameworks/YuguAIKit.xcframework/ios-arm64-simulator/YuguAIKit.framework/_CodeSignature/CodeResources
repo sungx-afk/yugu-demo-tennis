@@ -10,11 +10,11 @@
 		</data>
 		<key>Info.plist</key>
 		<data>
-		H/vxwbuNH7UUYXXyrhYMDuETg/E=
+		9Qw9tHMw+9gFkiarVjW+nNA7lS0=
 		</data>
 		<key>Modules/YuguAIKit.swiftmodule/arm64-apple-ios-simulator.swiftinterface</key>
 		<data>
-		GVNQPWVIGowRfls9rB9Cq66rvEM=
+		z87WZxVcb6x5d+WiW2MXmQz7d6Y=
 		</data>
 		<key>Modules/module.modulemap</key>
 		<data>
@@ -60,21 +60,17 @@
 		<data>
 		fHuaqSbSmn1y6PwEKm+wZvHYAQM=
 		</data>
+		<key>tutor/ce.wav</key>
+		<data>
+		0hRdsz5JqZrUFTHbsldkDN1WMZ0=
+		</data>
 		<key>tutor/dian.wav</key>
 		<data>
 		MaamMhSfRHIFsDNvqqgh/pxHyBs=
 		</data>
-		<key>tutor/fan.wav</key>
-		<data>
-		jfu4AZR/ZWDSC1pwN+p0z39gM7M=
-		</data>
 		<key>tutor/tutor.json</key>
 		<data>
 		zVKGuDGImKeAMg4QtKHNEFkZW3U=
-		</data>
-		<key>tutor/zheng.wav</key>
-		<data>
-		0yguhppZVnvyRzWZdDDKYxorfmY=
 		</data>
 	</dict>
 	<key>files2</key>
@@ -90,7 +86,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			IZIMabA7DYAy3f8yQrYcVGkvL6VaA1zXeGt+WJQCNys=
+			SnHW2tnMmiLgR3dvTYr13EOo2PE4zsxOcJLdE2qFGXs=
 			</data>
 		</dict>
 		<key>Modules/module.modulemap</key>
@@ -170,6 +166,13 @@
 			Hjg6n08g3KaZcoUuEbNU2G0irTU7har1TNHWh873Eek=
 			</data>
 		</dict>
+		<key>tutor/ce.wav</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			t89c7EsR67KqaABtH6G1Cam2id2LIrREx5+gEErT5b0=
+			</data>
+		</dict>
 		<key>tutor/dian.wav</key>
 		<dict>
 			<key>hash2</key>
@@ -177,25 +180,11 @@
 			H3eiXfsQ7VK+DosaywI4MwR1pPSeXYRmNvfLpTFiW9g=
 			</data>
 		</dict>
-		<key>tutor/fan.wav</key>
-		<dict>
-			<key>hash2</key>
-			<data>
-			RMtQ79fRi4Z2dBprdWouALyhW/kx733lhVOJSNJ0Au4=
-			</data>
-		</dict>
 		<key>tutor/tutor.json</key>
 		<dict>
 			<key>hash2</key>
 			<data>
 			SYNBISHe0su75UeqmrGes/KADDAw08S/3jGwv1hUamA=
-			</data>
-		</dict>
-		<key>tutor/zheng.wav</key>
-		<dict>
-			<key>hash2</key>
-			<data>
-			iQxI3r8NMLoIAq6Xrfxh/fAF2vQ9YRagg8Rr+KoAZxc=
 			</data>
 		</dict>
 	</dict>

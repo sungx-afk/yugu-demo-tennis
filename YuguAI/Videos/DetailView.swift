@@ -49,9 +49,9 @@ struct VideoDetailView: View {
                         row("play.rectangle.fill", .blue, "录制的视频", v.analyzed && !v.players.isEmpty ? "完整原视频 · 带球速和回合进度" : "完整原视频") { playing = v }
                         row("square.3.layers.3d", .pink, "AI 实时播放", {
                             switch OverlayTimeline.status(v, rightHanded: lib.rightHanded) {
-                            case true?: return "已分析好，打开即播 · 球场、落点、垫正反等图层随时开关"
-                            case false?: return "持拍手、双打站位或 App 版本变了，这次边播边分析 · 可在右上角重新分析"
-                            case nil: return "边播边分析，球场、落点、计分板、垫正反等图层随时开关"
+                            case true?: return "已分析好，打开即播 · 球场、落点、垫 / 侧等图层随时开关"
+                            case false?: return "持拍手或双打站位改了，这次边播边分析 · 可在右上角重新分析"
+                            case nil: return "边播边分析，球场、落点、计分板、垫 / 侧等图层随时开关"
                             }
                         }()) { live = v }
                         row("square.and.arrow.down.on.square", .cyan, "导出带图层的视频", "选好图层，生成一段新视频存进相册") { exporting = v }
@@ -70,7 +70,9 @@ struct VideoDetailView: View {
                         section("AI", 0.12) {
                             MadeRow(id: v.id, kind: .reel, path: $path)
                             if v.doubles { row("figure.tennis", .gray, "AI 教练讲解", "目前只支持单打视频") {} .disabled(true).opacity(0.6) }
-                            else { MadeRow(id: v.id, kind: .coach, path: $path) }
+                            else {
+                                ForEach(MadeKind.coachKinds, id: \.self) { k in MadeRow(id: v.id, kind: k, path: $path) }
+                            }
                         }
                     }
                     section("数据", 0.16) {
@@ -214,14 +216,24 @@ struct MadeRow: View {
     var body: some View {
         let v = lib.item(id)
         let file = v.flatMap { MadeJob.file(kind, $0) }
-        let name = kind == .coach ? "AI 教练讲解" : "高光时刻"
+        let name = kind.label
+        let near = v.map { it in it.shots.filter { $0.nearHitter && $0.category == kind.cat }.count } ?? 0
+        let n = kind.cat.flatMap { c in v?.coachUsable?[c] } ?? near
+        let none = kind.isCoach && kind != .coach && file == nil && !job.active && n == 0 && (v?.analyzed ?? false)
+        let cn = kind == .coachServe ? "发球" : kind == .coachFH ? "正手" : "反手"
         let sub: String = {
-            if file != nil { return kind == .coach ? "竖屏 · 近端球员慢动作纠正 · 男声讲解" : "精彩的球和回合 · 配乐" }
+            if file != nil { return kind.isCoach ? "竖屏 · 近端球员慢动作纠正 · 男声讲解" : "精彩的球和回合 · 配乐" }
+            if none { return near == 0 ? "这段视频里没有近端球员的\(cn)" : "近端球员的\(cn)都没拍完整，讲不了" }
             if let f = job.failed { return f }
             if job.active { return job.stage + " \(Int(job.progress * 100))%" }
-            return kind == .coach ? "AI 挑出近端球员最清楚的几拍，慢动作讲解哪里要改" : "AI 挑出最快的球和最长的回合，剪成一段带音乐的视频"
+            switch kind {
+            case .coachServe: return (n > 0 ? "可讲解 \(n) 个发球 · " : "") + "球速 · 落点 · 发球后回位 · 动力链"
+            case .coachFH, .coachBH: return (n > 0 ? "可讲解 \(n) 拍 · " : "") + "垫步 · 侧身 · 击球点 · 动力链 · 收拍跟上"
+            case .coach: return "AI 挑出近端球员最清楚的几拍，慢动作讲解哪里要改"
+            case .reel: return "AI 挑出最快的球和最长的回合，剪成一段带音乐的视频"
+            }
         }()
-        Button { path.append(kind == .coach ? .coach(id) : .reel(id)) } label: {
+        Button { path.append(kind == .reel ? .reel(id) : kind == .coach ? .coach(id) : .made(id, kind)) } label: {
             HStack(spacing: 14) {
                 ZStack {
                     if let f = file { Thumb(file: f.lastPathComponent) } else { LinearGradient(colors: [Color.okGreen.opacity(0.55), Color.okGreen.opacity(0.15)], startPoint: .top, endPoint: .bottom) }
@@ -229,12 +241,13 @@ struct MadeRow: View {
                         Circle().trim(from: 0, to: max(0.02, job.progress)).stroke(.white, style: StrokeStyle(lineWidth: 4, lineCap: .round)).rotationEffect(.degrees(-90)).frame(width: 34, height: 34)
                             .animation(.easeOut, value: job.progress)
                     } else {
-                        Image(systemName: file != nil ? "play.fill" : (kind == .coach ? "figure.tennis" : "sparkles")).font(.system(size: 18, weight: .bold)).foregroundStyle(.white)
+                        if file == nil && !kind.letter.isEmpty { Text(kind.letter).font(.system(size: 26, weight: .heavy)).foregroundStyle(.white) }
+                        else { Image(systemName: file != nil ? "play.fill" : (kind.isCoach ? "figure.tennis" : "sparkles")).font(.system(size: 18, weight: .bold)).foregroundStyle(.white) }
                     }
                 }
                 .frame(width: 66, height: 96).clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(file != nil ? name : (job.active ? "正在生成\(name)" : "生成\(name)")).font(.system(size: 17.5, weight: .semibold)).foregroundStyle(.primary)
+                    Text(file != nil || none ? name : (job.active ? "正在生成\(name)" : "生成\(name)")).font(.system(size: 17.5, weight: .semibold)).foregroundStyle(.primary)
                     Text(sub).font(.system(size: 15)).foregroundStyle(job.failed != nil && file == nil ? Color.orange : Color.sub).multilineTextAlignment(.leading)
                         .contentTransition(.numericText())
                 }
@@ -246,6 +259,8 @@ struct MadeRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .disabled(none)
+        .opacity(none ? 0.6 : 1)
     }
 }
 

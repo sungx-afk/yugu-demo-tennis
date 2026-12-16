@@ -23,6 +23,10 @@ extension VideoItem {
         shotsShown(shots.indices.filter { $0 < shotPlayer.count && shotPlayer[$0] == pid }.map { shots[$0] }, from: unit)
     }
     func report(of pid: Int) -> CoachReport { CoachReport.make(shots(of: pid)) }
+    func checks(of pid: Int) -> [ShotChecks] {
+        guard let c = checks, c.count == shots.count else { return [] }
+        return shots.indices.filter { $0 < shotPlayer.count && shotPlayer[$0] == pid }.compactMap { c[$0] }
+    }
     func isNear(_ pid: Int) -> Bool {
         if let n = players.first(where: { $0.id == pid })?.near { return n }
         let m = shots(of: pid)
@@ -166,6 +170,39 @@ struct PlayerReportView: View {
                         Text("右列：平均球速 \(showMph() ? "mph" : "km/h")").font(.system(size: 13)).foregroundStyle(t3)
                     }.padding(.horizontal, 24)
                     rule
+                    let ck = s.checks(of: pid)
+                    if !ck.isEmpty {
+                        VStack(alignment: .leading, spacing: 14) {
+                            Text("动作统计").font(TS.label).foregroundStyle(t3)
+                            checkRow("垫步", ck.compactMap(\.split))
+                            checkRow("侧身", ck.compactMap(\.turn))
+                            checkRow("击球点在前", ck.compactMap(\.front))
+                            checkRow("蹲得够低", ck.compactMap(\.low))
+                            checkRow("扶拍侧身", ck.compactMap(\.hold))
+                            checkRow("肩转过髋", ck.compactMap(\.coil))
+                            checkRow("正手收手到腰间", ck.compactMap(\.tuck))
+                            checkRow("击球后重心前移", ck.compactMap(\.follow))
+                            checkRow("发球后回到底线", ck.compactMap(\.recover))
+                            let st = ck.compactMap(\.stance)
+                            if !st.isEmpty {
+                                HStack {
+                                    Text("站位").font(TS.headline)
+                                    Spacer()
+                                    Text(["开放", "半开放", "关闭"].enumerated().compactMap { i, n in let c = st.filter { $0 == i }.count; return c > 0 ? "\(n) \(c)" : nil }.joined(separator: " · ")).font(TS.numS)
+                                }
+                            }
+                            let sw = ck.compactMap(\.swing)
+                            if !sw.isEmpty {
+                                HStack {
+                                    Text("平均挥拍时间").font(TS.headline)
+                                    Spacer()
+                                    Text(String(format: "%.2f 秒", sw.reduce(0, +) / Double(sw.count))).font(TS.numS)
+                                }
+                            }
+                            Text("挥拍时间 = 从向前挥拍开始到收拍结束").font(.system(size: 13)).foregroundStyle(t3)
+                        }.padding(.horizontal, 24)
+                        rule
+                    }
                     VStack(alignment: .leading, spacing: 12) {
                         Text("落点与站位").font(TS.label).foregroundStyle(t3)
                         if let pos = r.findings.first(where: { $0.kind == .position }) {
@@ -184,6 +221,16 @@ struct PlayerReportView: View {
             .sheet(isPresented: $renaming) { RenamePlayerSheet(id: id, pid: pid).presentationDetents([.medium]) }
             .sheet(item: Binding(get: { playing.map { ShotPick(t: $0) } }, set: { playing = $0?.t })) { c in
                 if let v = video { ShotPlayer(path: v, time: c.t) }
+            }
+        }
+    }
+    @ViewBuilder func checkRow(_ name: String, _ v: [Bool]) -> some View {
+        if !v.isEmpty {
+            let n = v.filter { $0 }.count
+            HStack(spacing: 12) {
+                Text(name).font(TS.headline).frame(width: 138, alignment: .leading)
+                GeometryReader { g in ZStack(alignment: .leading) { Capsule().fill(hairline); Capsule().fill(accent).frame(width: g.size.width * CGFloat(n) / CGFloat(v.count)) } }.frame(height: 6)
+                Text("\(n) / \(v.count)").font(TS.numS).frame(width: 64, alignment: .trailing)
             }
         }
     }

@@ -110,11 +110,11 @@ import YuguAIKit
                 var out = out0
                 if let cur = lib.item(id) {
                     if cur.manualTitle == true { out.title = cur.title; out.manualTitle = true }
-                    for f in [cur.reelFile, cur.coachFile].compactMap({ $0 }) { try? FileManager.default.removeItem(at: Library.url(f)) }
+                    for f in ([cur.reelFile, cur.coachFile] + (cur.coachFiles ?? [:]).values.map { Optional($0) }).compactMap({ $0 }) { try? FileManager.default.removeItem(at: Library.url(f)) }
                     out.playMode = cur.playMode
-                    if out.players.isEmpty, !cur.shots.isEmpty { out.shots = cur.shots; out.shotPlayer = cur.shotPlayer; out.title = cur.title }
+                    if out.players.isEmpty, !cur.shots.isEmpty { out.shots = cur.shots; out.shotPlayer = cur.shotPlayer; out.checks = cur.checks; out.title = cur.title }
                 }
-                out.reelFile = nil; out.coachFile = nil; out.shotsChecked = nil; out.pendingAnalysis = nil; out.analysisTries = nil; out.runMark = nil
+                out.reelFile = nil; out.coachFile = nil; out.coachFiles = nil; out.shotsChecked = nil; out.pendingAnalysis = nil; out.analysisTries = nil; out.runMark = nil
                 if let cur = lib.item(id) { lib.releaseRoster(cur); lib.carryRoster(from: cur, to: &out) }
                 lib.assignRoster(&out)
                 await HeavyGate.shared.release()
@@ -199,6 +199,7 @@ import YuguAIKit
         var distSec: [Int: [Int: Double]] = [:]
         var halfVotes: [Int: (near: Int, far: Int)] = [:]
         let reelTrack = ReelTrack()
+        if !item.doubles { await processor.enableReplay() }
         report(0, "AI 正在看球、认人、数每一拍…")
         while !Task.isCancelled, let sb = out.copyNextSampleBuffer(), let pb = CMSampleBufferGetImageBuffer(sb) {
             defer { i += 1 }
@@ -251,9 +252,38 @@ import YuguAIKit
             if i % (stride * 10) == 0, duration > 0 { report(min(0.97, t / duration), "AI 正在看球、认人、数每一拍…") }
         }
         if Task.isCancelled { throw Fail(errorDescription: "已取消") }
+        if i == 0 { throw Fail(errorDescription: "这个视频的格式手机读不了（例如 AV1 编码），请用相机录的视频或先转成普通格式") }
         report(0.97, "整理结果…")
         let (_, shots) = await processor.finish()
         item.shots = shots
+        let poseTrack = await processor.replayTrack
+        let opp = shots.filter { !$0.nearHitter }.map(\.time)
+        let wins = item.doubles ? [] : shots.filter { $0.nearHitter && ["serve", "forehand", "backhand"].contains($0.category) }.map { ($0.time - 0.9, $0.time + ($0.category == "serve" ? 1.6 : 0.7)) }
+        if !wins.isEmpty, let rd = try? AVAssetReader(asset: asset) {
+            report(0.97, "AI 正在看每一拍的动作…")
+            let o2 = AVAssetReaderTrackOutput(track: track, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+            o2.alwaysCopiesSampleData = false
+            rd.add(o2); rd.startReading()
+            var j = 0
+            while !Task.isCancelled, let sb = o2.copyNextSampleBuffer(), let pb = CMSampleBufferGetImageBuffer(sb) {
+                defer { j += 1 }
+                let t = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sb))
+                guard j % stride != 0, fps <= 31 || j % 2 == 0, wins.contains(where: { t >= $0.0 && t <= $0.1 }), let box = poseTrack.box(t, sig: 0.15) else { continue }
+                if let p = await engine.poseOnly(native: pb, time: t, near: box) { poseTrack.addPose(t, p, box: box, H: poseTrack.lastH) }
+            }
+        }
+        ReplayBuilder.lefty = !rightHanded
+        item.coachUsable = item.doubles ? nil : Dictionary(uniqueKeysWithValues: ["serve", "forehand", "backhand"].map { c in
+            (c, ReplayBuilder.pickShots(shots, track: poseTrack, count: 99, introSeconds: 0, category: c).count)
+        })
+        item.checks = shots.map { s in
+            guard !item.doubles, s.nearHitter else { return nil }
+            if s.category == "serve" { return Coach.serveChecks(poseTrack, hit: s.time) }
+            guard s.category == "forehand" || s.category == "backhand" else { return nil }
+            var c = Coach.checks(poseTrack, hit: s.time, oppHit: opp.last { $0 < s.time - 0.4 })
+            if s.category == "backhand" { c.tuck = nil }
+            return c
+        }
         item.unit = mph ? "mph" : "km/h"
 
         var players: [PlayerInfo] = []

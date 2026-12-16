@@ -148,7 +148,7 @@ func copyPixelBuffer(_ src: CVPixelBuffer) -> CVPixelBuffer {
 
 final class HintPlayer {
     private let engine = AVAudioEngine()
-    private let node = AVAudioPlayerNode()
+    private var nodes: [String: AVAudioPlayerNode] = [:]
     private var bufs: [String: AVAudioPCMBuffer] = [:]
     var outputLatency: Double { AVAudioSession.sharedInstance().outputLatency + AVAudioSession.sharedInstance().ioBufferDuration }
     init() {
@@ -156,25 +156,33 @@ final class HintPlayer {
         try? ses.setCategory(.playback, mode: .default, options: [.duckOthers])
         try? ses.setPreferredIOBufferDuration(0.005)
         try? ses.setActive(true)
-        var fmt: AVAudioFormat?
-        for n in ["dian", "zheng", "fan"] {
+        for n in ["dian", "ce"] {
             guard let f = try? AVAudioFile(forReading: URL(fileURLWithPath: EnginePaths.tutor + "/\(n).wav")),
                   let b = AVAudioPCMBuffer(pcmFormat: f.processingFormat, frameCapacity: AVAudioFrameCount(f.length)) else { continue }
-            try? f.read(into: b); bufs[n] = b; fmt = f.processingFormat
+            try? f.read(into: b); bufs[n] = b
+            let node = AVAudioPlayerNode()
+            engine.attach(node)
+            engine.connect(node, to: engine.mainMixerNode, format: f.processingFormat)
+            nodes[n] = node
         }
-        engine.attach(node)
-        engine.connect(node, to: engine.mainMixerNode, format: fmt)
-        try? engine.start(); node.play()
+        try? engine.start(); nodes.values.forEach { $0.play() }
     }
-    func play(_ name: String, hostSeconds: Double?) {
-        guard let b = bufs[name] else { return }
-        if !engine.isRunning { try? engine.start(); node.play() }
+    @discardableResult
+    func play(_ name: String, hostSeconds: Double?) -> (Double, Double)? {
+        guard let b = bufs[name], let node = nodes[name] else { return nil }
+        if !engine.isRunning { try? engine.start(); nodes.values.forEach { $0.play() } }
         let now = CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock()))
+        let len = Double(b.frameLength) / b.format.sampleRate
         if let s = hostSeconds, s - outputLatency > now + 0.005 {
             node.scheduleBuffer(b, at: AVAudioTime(hostTime: AVAudioTime.hostTime(forSeconds: s - outputLatency)), options: .interrupts)
-        } else {
-            node.scheduleBuffer(b, at: nil, options: .interrupts)
+            return (s, len)
         }
+        node.scheduleBuffer(b, at: nil, options: .interrupts)
+        return (now + outputLatency, len)
+    }
+    static var heardByMic: Bool {
+        let ear: [AVAudioSession.Port] = [.headphones, .bluetoothA2DP, .bluetoothHFP, .bluetoothLE]
+        return !AVAudioSession.sharedInstance().currentRoute.outputs.contains { ear.contains($0.portType) }
     }
 }
 
@@ -186,6 +194,47 @@ final class CameraSource: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     private(set) var fileURL: URL?
     var record = false
     var onFrame: ((CVPixelBuffer, Double) -> Void)?
+    private let muteLock = NSLock()
+    private var mutes: [(Double, Double)] = []
+
+    func mute(_ a: Double, _ b: Double) {
+        muteLock.lock(); mutes.removeAll { $0.1 < a - 10 }; mutes.append((a, b)); muteLock.unlock()
+    }
+
+    static func muted(_ sb: CMSampleBuffer, _ w: [(Double, Double)]) -> CMSampleBuffer? {
+        guard !w.isEmpty, let fd = CMSampleBufferGetFormatDescription(sb), let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(fd)?.pointee,
+              asbd.mFormatID == kAudioFormatLinearPCM, asbd.mSampleRate > 0 else { return nil }
+        let n = CMSampleBufferGetNumSamples(sb), sr = asbd.mSampleRate, fade = 0.01
+        let t0 = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sb)), t1 = t0 + Double(n) / sr
+        let hit = w.filter { $0.0 - fade < t1 && $0.1 + fade > t0 }
+        let isF = asbd.mFormatFlags & kAudioFormatFlagIsFloat != 0, bits = Int(asbd.mBitsPerChannel)
+        guard n > 0, !hit.isEmpty, (isF && bits == 32) || (!isF && (bits == 16 || bits == 32)) else { return nil }
+        let fmt = AVAudioFormat(cmAudioFormatDescription: fd)
+        guard let pcm = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: AVAudioFrameCount(n)) else { return nil }
+        pcm.frameLength = AVAudioFrameCount(n)
+        guard CMSampleBufferCopyPCMDataIntoAudioBufferList(sb, at: 0, frameCount: Int32(n), into: pcm.mutableAudioBufferList) == noErr else { return nil }
+        func gain(_ t: Double) -> Double { hit.reduce(1.0) { g, x in min(g, min(1, (t < x.0 ? x.0 - t : t > x.1 ? t - x.1 : 0) / fade)) } }
+        for buf in UnsafeMutableAudioBufferListPointer(pcm.mutableAudioBufferList) {
+            guard let p = buf.mData else { continue }
+            let ch = Int(max(1, buf.mNumberChannels)), frames = min(n, Int(buf.mDataByteSize) / (bits / 8) / ch)
+            for i in 0..<frames {
+                let g = gain(t0 + Double(i) / sr)
+                if g >= 1 { continue }
+                for c in 0..<ch {
+                    let k = i * ch + c
+                    if isF { let q = p.assumingMemoryBound(to: Float.self); q[k] *= Float(g) }
+                    else if bits == 16 { let q = p.assumingMemoryBound(to: Int16.self); q[k] = Int16(Double(q[k]) * g) }
+                    else { let q = p.assumingMemoryBound(to: Int32.self); q[k] = Int32(Double(q[k]) * g) }
+                }
+            }
+        }
+        var out: CMSampleBuffer?
+        guard CMAudioSampleBufferCreateWithPacketDescriptions(allocator: kCFAllocatorDefault, dataBuffer: nil, dataReady: false, makeDataReadyCallback: nil, refcon: nil, formatDescription: fd,
+                                                              sampleCount: n, presentationTimeStamp: CMSampleBufferGetPresentationTimeStamp(sb), packetDescriptions: nil, sampleBufferOut: &out) == noErr,
+              let out, CMSampleBufferSetDataBufferFromAudioBufferList(out, blockBufferAllocator: kCFAllocatorDefault, blockBufferMemoryAllocator: kCFAllocatorDefault, flags: 0, bufferList: pcm.audioBufferList) == noErr
+        else { return nil }
+        return out
+    }
 
     func start() {
         session.beginConfiguration()
@@ -250,7 +299,10 @@ final class CameraSource: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
 
     func captureOutput(_ output: AVCaptureOutput, didOutput sb: CMSampleBuffer, from connection: AVCaptureConnection) {
         if output === audioOut {
-            if let a = aIn, writer?.status == .writing, a.isReadyForMoreMediaData { a.append(sb) }
+            if let a = aIn, writer?.status == .writing, a.isReadyForMoreMediaData {
+                muteLock.lock(); let w = mutes; muteLock.unlock()
+                a.append(Self.muted(sb, w) ?? sb)
+            }
             return
         }
         guard let pb = CMSampleBufferGetImageBuffer(sb) else { return }
@@ -285,7 +337,7 @@ final class CameraSource: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     private var task: Task<Void, Never>?
     private var startedAt = Date()
 
-    init(source: SourceKind, videoURL: URL?, rightHanded: Bool, mph: Bool, tutorMode: Bool, splitLead: Double = 0.5, demoID: String? = nil, doubles: Bool = false, voiceOn: Bool = true) {
+    init(source: SourceKind, videoURL: URL?, rightHanded: Bool, mph: Bool, tutorMode: Bool, splitLead: Double = 0.3, demoID: String? = nil, doubles: Bool = false, voiceOn: Bool = true) {
         self.source = source; self.videoURL = videoURL; self.rightHanded = rightHanded; self.mph = mph; self.tutorMode = tutorMode; self.splitLead = splitLead
         self.voiceOn = voiceOn; self.demoID = demoID; self.doubles = doubles
         hints = HintPlayer()
@@ -334,7 +386,7 @@ final class CameraSource: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         for h in r.2 {
             switch h {
             case .split(let at): if splitOn { playHint("dian", at: at); cueSeq += 1 }
-            case .call(let fh, let at, _): if callOn { playHint(fh ? "zheng" : "fan", at: at); cueSeq += 1 }
+            case .call(_, let at, _): if callOn { playHint("ce", at: at); cueSeq += 1 }
             }
         }
         if let ts = r.3 { tutorState = ts }
@@ -343,7 +395,8 @@ final class CameraSource: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     private func playHint(_ name: String, at: Double) {
         guard voiceOn else { return }
         switch source {
-        case .camera: hints?.play(name, hostSeconds: at)
+        case .camera:
+            if let (s, len) = hints?.play(name, hostSeconds: at), HintPlayer.heardByMic { camera.mute(s - 0.08, s + len + 0.25) }
         case .file:
             let host = CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock()))
             hints?.play(name, hostSeconds: host + max(0, at - now))

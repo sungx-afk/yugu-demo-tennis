@@ -4,7 +4,14 @@ import Photos
 import SwiftUI
 import YuguAIKit
 
-enum MadeKind: String { case coach, reel }
+enum MadeKind: String {
+    case coach, reel, coachServe, coachFH, coachBH
+    static let coachKinds: [MadeKind] = [.coachServe, .coachFH, .coachBH]
+    var cat: String? { switch self { case .coachServe: return "serve"; case .coachFH: return "forehand"; case .coachBH: return "backhand"; default: return nil } }
+    var isCoach: Bool { self != .reel }
+    var label: String { switch self { case .coachServe: return "发球讲解"; case .coachFH: return "正手讲解"; case .coachBH: return "反手讲解"; case .coach: return "AI 教练讲解"; case .reel: return "高光时刻" } }
+    var letter: String { switch self { case .coachServe: return "发"; case .coachFH: return "正"; case .coachBH: return "反"; default: return "" } }
+}
 
 @MainActor final class MadeJob: ObservableObject {
     static var running: [String: MadeJob] = [:]
@@ -14,7 +21,7 @@ enum MadeKind: String { case coach, reel }
         let j = MadeJob(kind); running[k] = j; return j
     }
     static func file(_ kind: MadeKind, _ v: VideoItem) -> URL? {
-        guard let n = kind == .coach ? v.coachFile : v.reelFile else { return nil }
+        guard let n = kind == .reel ? v.reelFile : kind == .coach ? v.coachFile : kind.cat.flatMap({ v.coachFiles?[$0] }) else { return nil }
         let u = Library.url(n)
         return FileManager.default.fileExists(atPath: u.path) ? u : nil
     }
@@ -46,7 +53,7 @@ enum MadeKind: String { case coach, reel }
         for (kind, id) in p { if let v = lib.item(id) { job(kind, id).retry(v, lib: lib) } }
     }
     static func discard(_ id: UUID) {
-        for k in [MadeKind.reel, .coach] {
+        for k in [MadeKind.reel, .coach] + MadeKind.coachKinds {
             let key = k.rawValue + id.uuidString
             running[key]?.stop()
             running[key] = nil
@@ -54,7 +61,10 @@ enum MadeKind: String { case coach, reel }
     }
     static func autoStart(_ id: UUID, lib: Library) {
         guard let v = lib.item(id), !v.file.isEmpty, !v.players.isEmpty else { return }
-        let kinds: [MadeKind] = v.doubles ? [.reel] : [.reel, .coach]
+        let kinds: [MadeKind] = v.doubles ? [.reel] : [.reel] + MadeKind.coachKinds.filter { k in
+            if let u = k.cat.flatMap({ v.coachUsable?[$0] }) { return u > 0 }
+            return v.shots.contains { $0.nearHitter && $0.category == k.cat }
+        }
         for k in kinds where file(k, v) == nil { job(k, id).start(v, lib: lib) }
     }
 
@@ -98,15 +108,17 @@ enum MadeKind: String { case coach, reel }
             }
             if myRun == run && !Task.isCancelled {
                 Awake.hold()
-                stage = kind == .coach ? "AI 正在看你的动作…" : "AI 正在找精彩的球…"
+                stage = kind.isCoach ? "AI 正在看你的动作…" : "AI 正在找精彩的球…"
                 do {
                     let item = lib.item(id) ?? v
-                    if kind == .coach { try await Self.coach(item, rh: rh, mph: mph, out: Library.url(name), job: self) }
+                    if kind.isCoach { try await Self.coach(item, rh: rh, mph: mph, category: kind.cat, out: Library.url(name), job: self) }
                     else { try await Self.reel(item, rh: rh, mph: mph, out: Library.url(name), job: self) }
                     guard myRun == run, !Task.isCancelled else { throw CancellationError() }
                     guard var it = lib.item(id) else { throw Fail(errorDescription: "视频已删除") }
-                    let old = kind == .coach ? it.coachFile : it.reelFile
-                    if kind == .coach { it.coachFile = name } else { it.reelFile = name }
+                    let old: String?
+                    if kind == .reel { old = it.reelFile; it.reelFile = name }
+                    else if let cat = kind.cat { old = it.coachFiles?[cat]; var d = it.coachFiles ?? [:]; d[cat] = name; it.coachFiles = d }
+                    else { old = it.coachFile; it.coachFile = name }
                     lib.upsert(it)
                     if let old, old != name { try? FileManager.default.removeItem(at: Library.url(old)) }
                     progress = 1; url = Library.url(name)
@@ -158,18 +170,21 @@ enum MadeKind: String { case coach, reel }
         return (engine, p, track)
     }
 
-    nonisolated static func coach(_ v: VideoItem, rh: Bool, mph: Bool, out: URL, job: MadeJob) async throws {
+    nonisolated static func coach(_ v: VideoItem, rh: Bool, mph: Bool, category: String?, out: URL, job: MadeJob) async throws {
         let video = Library.url(v.file)
         let (engine, p, _) = try await pass(video, rh: rh, mph: mph, replay: true) { x in Task { @MainActor in job.progress = x * 0.5 } }
         let (track, shots) = await p.replayData()
         let rb = try ReplayBuilder(modelsDir: EnginePaths.models)
         ReplayBuilder.lefty = !rh
+        ReplayBuilder.mph = mph
         rb.style = 2
         let vdir = Bundle.main.resourcePath! + "/voice/"
         let pack = VoicePack(dir: vdir + "pack_male")
         if let pack { rb.voice = VoiceBank(pack: pack) }
-        let picks = ReplayBuilder.pickShots(shots, track: track, count: rb.maxShots, introSeconds: rb.introSeconds)
-        guard !picks.isEmpty else { throw Fail(errorDescription: "没有找到近端球员完整的挥拍画面，无法生成讲解。") }
+        let picks = ReplayBuilder.pickShots(shots, track: track, count: rb.maxShots, introSeconds: rb.introSeconds, category: category)
+        rb.oppHits = shots.filter { !$0.nearHitter }.map(\.time)
+        if let c = v.checks, c.count == v.shots.count { rb.knownChecks = zip(v.shots, c).compactMap { s, x in x.map { (s.time, $0) } } }
+        guard !picks.isEmpty else { throw Fail(errorDescription: "没有找到近端球员完整的\(["serve": "发球", "forehand": "正手", "backhand": "反手"][category ?? ""] ?? "挥拍")画面，无法生成讲解。") }
         await MainActor.run { job.stage = "AI 正在生成慢动作讲解…" }
         rb.onProgress = { x in Task { @MainActor in job.progress = 0.5 + 0.45 * x } }
         let raw = FileManager.default.temporaryDirectory.appendingPathComponent("yuguai_coach_raw.mp4")
@@ -223,10 +238,10 @@ struct MadeVideoView: View {
     @Environment(\.dismiss) var dismiss
     @State var aspect: CGFloat = 9 / 16
     init(id: UUID, kind: MadeKind) { self.id = id; self.kind = kind; job = MadeJob.job(kind, id) }
-    var title: String { kind == .coach ? "AI 教练" : "高光时刻" }
-    var heading: String { kind == .coach ? "AI 慢动作讲解" : "高光时刻" }
-    var desc: String { kind == .coach ? "近端最清楚的几拍 · 引拍、击球、随挥逐段纠正" : "AI 挑出精彩的球和回合，配上音乐" }
-    var icon: String { kind == .coach ? "figure.tennis" : "sparkles" }
+    var title: String { kind.isCoach ? "AI 教练" : "高光时刻" }
+    var heading: String { kind.cat != nil ? kind.label : kind == .coach ? "AI 慢动作讲解" : "高光时刻" }
+    var desc: String { kind == .coachServe ? "近端发球 · 球速、落点、发球后回位、动力链" : kind.isCoach ? "近端最清楚的几拍 · 垫步、侧身、击球点、动力链、收拍跟上" : "AI 挑出精彩的球和回合，配上音乐" }
+    var icon: String { kind.isCoach ? "figure.tennis" : "sparkles" }
     var body: some View {
         VStack(spacing: 18) {
             if let u = job.url ?? lib.item(id).flatMap({ MadeJob.file(kind, $0) }) {
@@ -271,7 +286,7 @@ struct MadeVideoView: View {
                 if let f = job.failed {
                     VStack(spacing: 14) {
                         Image(systemName: f == "已停止" ? "stop.circle" : "exclamationmark.triangle").font(.system(size: 54, weight: .semibold)).foregroundStyle(f == "已停止" ? Color.sub : Color.orange)
-                        Text(f == "已停止" ? "已停止" : "这段视频做不了\(title == "AI 教练" ? "AI 教练讲解" : "高光时刻")").font(.system(size: 22, weight: .bold))
+                        Text(f == "已停止" ? "已停止" : "这段视频做不了\(kind.label)").font(.system(size: 22, weight: .bold))
                         if f != "已停止" { Text(f).font(.system(size: 16)).foregroundStyle(Color.sub).multilineTextAlignment(.center) }
                     }
                     .padding(.horizontal, 12)
@@ -280,7 +295,7 @@ struct MadeVideoView: View {
                     ProgressRing(progress: job.progress, stage: job.stage, failed: false)
                 }
                 if job.failed == nil {
-                    Text(kind == .coach ? "AI 挑出近端球员最清楚的几拍，慢动作讲解哪里要改。" : "AI 挑出精彩的球和回合，剪成一段带音乐的视频。").font(.system(size: 15.5)).foregroundStyle(Color.sub).multilineTextAlignment(.center)
+                    Text(kind.isCoach ? "AI 挑出近端球员最清楚的几拍，慢动作讲解哪里要改。" : "AI 挑出精彩的球和回合，剪成一段带音乐的视频。").font(.system(size: 15.5)).foregroundStyle(Color.sub).multilineTextAlignment(.center)
                     Text("可以离开这个页面，做好后会在视频详情里显示。").font(.system(size: 15)).foregroundStyle(Color.sub).multilineTextAlignment(.center)
                 }
                 Spacer()

@@ -161,7 +161,7 @@ final class AppOverlay {
         }
         if let st = ts {
             if L.contains(.call), let c = st.call, t - c.at >= 0, t < (st.callEnd ?? c.at + 1.8) {
-                LockedUI.cue(cg, word: c.fh ? "正手" : "反手", sub: c.fh ? "来球 · 正手侧" : "来球 · 反手侧", side: c.fh == f.rightHanded ? 1 : -1, age: t - c.at)
+                LockedUI.cue(cg, word: "侧", sub: c.fh ? "侧身 · 球到正手" : "侧身 · 球到反手", side: c.fh == f.rightHanded ? 1 : -1, age: t - c.at)
             } else if L.contains(.cue), let s = st.splitAt, t - s >= 0, t - s < 0.8 {
                 LockedUI.cue(cg, word: "垫", sub: "对手要击球了", side: 0, age: t - s)
             }

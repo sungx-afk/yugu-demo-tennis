@@ -18,7 +18,7 @@ struct PickedMovie: Transferable {
     }
 }
 
-enum VRoute: Hashable { case detail(UUID), reanalyze(UUID), tag(UUID), clips(UUID), stats(UUID), coach(UUID), reel(UUID), verify(UUID), player(UUID, Int) }
+enum VRoute: Hashable { case detail(UUID), reanalyze(UUID), tag(UUID), clips(UUID), stats(UUID), coach(UUID), reel(UUID), verify(UUID), player(UUID, Int), made(UUID, MadeKind) }
 
 struct VideosTab: View {
     @EnvironmentObject var lib: Library
@@ -71,6 +71,7 @@ struct VideosTab: View {
                 case .stats(let id): StatsView(id: id)
                 case .coach(let id): MadeVideoView(id: id, kind: .coach)
                 case .reel(let id): MadeVideoView(id: id, kind: .reel)
+                case .made(let id, let k): MadeVideoView(id: id, kind: k)
                 case .verify(let id): VerifyView(id: id)
                 }
             }
@@ -114,7 +115,7 @@ struct VideosTab: View {
                 Text(meta(v)).font(.system(size: 15)).foregroundStyle(Color.sub)
                 HStack(spacing: 14) {
                     if v.reelFile != nil { Label("高光时刻", systemImage: "sparkles") }
-                    if v.coachFile != nil { Label("AI 教练讲解", systemImage: "figure.tennis") }
+                    if v.coachFile != nil || !(v.coachFiles ?? [:]).isEmpty { Label("AI 教练讲解", systemImage: "figure.tennis") }
                 }
                 .font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.okGreen).padding(.top, 2)
                 AnalysisBadge(id: v.id).padding(.top, 2)
@@ -173,7 +174,7 @@ struct AddVideoSheet: View {
                         Image(systemName: "waveform").font(.system(size: 20, weight: .bold)).foregroundStyle(Color.ink).frame(width: 48, height: 48).background(Circle().fill(Color.lime))
                         VStack(alignment: .leading, spacing: 4) {
                             Text("实时步伐训练").font(.system(size: 17, weight: .bold)).foregroundStyle(.primary)
-                            Text("AI 实时看对手，耳机里提示 垫 / 正 / 反，可以同时录像").font(.system(size: 15)).foregroundStyle(Color.sub).multilineTextAlignment(.leading)
+                            Text("AI 实时看对手，耳机里提示 垫 / 侧，可以同时录像").font(.system(size: 15)).foregroundStyle(Color.sub).multilineTextAlignment(.leading)
                         }
                         Spacer(minLength: 0)
                         Image(systemName: "chevron.right").foregroundStyle(.tertiary)

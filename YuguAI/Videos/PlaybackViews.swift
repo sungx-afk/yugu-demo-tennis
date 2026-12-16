@@ -99,7 +99,7 @@ struct TimelinePlayRound: View {
             let on = c.kind == 0 ? lib.layers.contains(.cue) : lib.layers.contains(.call)
             guard on else { continue }
             let host = CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock()))
-            hints?.play(c.kind == 0 ? "dian" : c.kind == 1 ? "zheng" : "fan", hostSeconds: host + max(0, c.at - t))
+            hints?.play(c.kind == 0 ? "dian" : "ce", hostSeconds: host + max(0, c.at - t))
         }
     }
     private func replay() {

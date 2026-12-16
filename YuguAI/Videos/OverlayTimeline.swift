@@ -116,14 +116,37 @@ struct OverlayTimeline: Codable {
 
     static let engineStamp: String = {
         var h = SHA256()
-        if let exe = Bundle(for: Engine.self).executableURL, let d = try? Data(contentsOf: exe, options: .alwaysMapped) { h.update(data: d) }
-        let fm = FileManager.default, dir = EnginePaths.models
-        for n in ((try? fm.subpathsOfDirectory(atPath: dir)) ?? []).sorted() {
-            let size = (try? fm.attributesOfItem(atPath: dir + "/" + n)[.size] as? Int) ?? 0
-            h.update(data: Data("\(n):\(size);".utf8))
+        if let exe = Bundle(for: Engine.self).executableURL, let d = try? Data(contentsOf: exe, options: .alwaysMapped) {
+            if let code = codeSections(d) { code.forEach { h.update(data: d[$0]) } } else { h.update(data: d) }
+        }
+        let fm = FileManager.default
+        for dir in [EnginePaths.models, EnginePaths.tutor] {
+            for n in ((try? fm.subpathsOfDirectory(atPath: dir)) ?? []).sorted() {
+                let size = (try? fm.attributesOfItem(atPath: dir + "/" + n)[.size] as? Int) ?? 0
+                h.update(data: Data("\(n):\(size);".utf8))
+            }
         }
         return h.finalize().prefix(12).map { String(format: "%02x", $0) }.joined()
     }()
+
+    static func codeSections(_ d: Data) -> [Range<Int>]? {
+        func u32(_ o: Int) -> Int { d.count >= o + 4 ? Int(d.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: o, as: UInt32.self) }) : 0 }
+        func u64(_ o: Int) -> Int { d.count >= o + 8 ? Int(d.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: o, as: UInt64.self) }) : 0 }
+        guard u32(0) == 0xfeedfacf else { return nil }
+        var o = 32, out: [Range<Int>] = []
+        for _ in 0..<u32(16) {
+            let cmd = u32(o), size = u32(o + 4)
+            guard size > 0, o + size <= d.count else { return nil }
+            if cmd == 0x19, d[(o + 8)..<(o + 24)].prefix(while: { $0 != 0 }).elementsEqual("__TEXT".utf8) {
+                for k in 0..<u32(o + 64) {
+                    let s = o + 72 + k * 80, sz = u64(s + 40), off = u32(s + 48)
+                    if off > 0, off + sz <= d.count { out.append(off..<(off + sz)) }
+                }
+            }
+            o += size
+        }
+        return out.isEmpty ? nil : out
+    }
 
     static func fileName(_ id: UUID) -> String { "\(id.uuidString)_overlay.json" }
 
@@ -131,7 +154,9 @@ struct OverlayTimeline: Codable {
     var meta: String { "\(format)|\(engine)|\(rightHanded ? "R" : "L")|\(doubles ? "D\(youSide ?? -1)" : "S")" }
     static func status(_ v: VideoItem, rightHanded: Bool) -> Bool? {
         guard v.analyzed, v.overlayFile != nil, let m = v.overlayMeta else { return nil }
-        return m == meta(rightHanded: rightHanded, doubles: v.doubles)
+        let a = m.split(separator: "|", omittingEmptySubsequences: false), b = meta(rightHanded: rightHanded, doubles: v.doubles).split(separator: "|", omittingEmptySubsequences: false)
+        guard a.count == 4, b.count == 4 else { return false }
+        return a[0] == b[0] && a[2] == b[2] && a[3] == b[3]
     }
 
     func write(_ id: UUID) -> String? {
@@ -158,7 +183,7 @@ struct OverlayTimeline: Codable {
     }
     static func load(_ v: VideoItem, rightHanded: Bool) -> OverlayTimeline? {
         guard v.analyzed, let n = v.overlayFile, let tl = read(n) else { return nil }
-        guard tl.format == format, tl.engine == engineStamp, tl.rightHanded == rightHanded, tl.doubles == v.doubles, !v.doubles || (tl.youSide ?? -1) == Library.youSideSetting, !tl.steps.isEmpty else { return nil }
+        guard tl.format == format, tl.rightHanded == rightHanded, tl.doubles == v.doubles, !v.doubles || (tl.youSide ?? -1) == Library.youSideSetting, !tl.steps.isEmpty else { return nil }
         return tl
     }
 }

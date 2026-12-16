@@ -11,8 +11,8 @@ struct LayerInfo: Identifiable {
     let icon: String
     static let all: [LayerInfo] = [
         .init(id: 0, layer: .cue, name: "垫提示", icon: "figure.stand"),
-        .init(id: 9, layer: .call, name: "正反提示", icon: "arrow.left.arrow.right"),
-        .init(id: 1, layer: .path, name: "正反路线", icon: "arrow.triangle.turn.up.right.diamond.fill"),
+        .init(id: 9, layer: .call, name: "侧身提示", icon: "arrow.left.arrow.right"),
+        .init(id: 1, layer: .path, name: "侧身路线", icon: "arrow.triangle.turn.up.right.diamond.fill"),
         .init(id: 6, layer: .speed, name: "球速", icon: "speedometer"),
         .init(id: 2, layer: .court, name: "球场图", icon: "rectangle.portrait.split.2x1"),
         .init(id: 3, layer: .courtLines, name: "球场线", icon: "square.grid.3x3"),

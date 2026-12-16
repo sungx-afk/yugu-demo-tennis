@@ -659,6 +659,8 @@ public enum ReplayAudio {
 final public class ReplayBuilder {
   final public var maxShots: Swift::Int
   final public var holdSeconds: Swift::Double
+  final public var oppHits: [Swift::Double]
+  final public var knownChecks: [(Swift::Double, YuguAIKit::ShotChecks)]
   final public var introSeconds: Swift::Double
   final public var style: Swift::Int
   final public var voice: YuguAIKit::VoiceBank
@@ -669,9 +671,11 @@ final public class ReplayBuilder {
   final public var onProgress: ((Swift::Double) -> Swift::Void)?
   public init(modelsDir: Swift::String) throws
   public static var lefty: Swift::Bool
+  public static var mph: Swift::Bool
+  public static var chainOn: Swift::Bool
   public static var trace: ((Swift::String) -> Swift::Void)?
   public static var hitterName: ((Swift::Double) -> Swift::String?)?
-  public static func pickShots(_ shots: [YuguAIKit::ShotRecord], track: YuguAIKit::ReplayTrack, count: Swift::Int, introSeconds: Swift::Double) -> [YuguAIKit::ShotRecord]
+  public static func pickShots(_ shots: [YuguAIKit::ShotRecord], track: YuguAIKit::ReplayTrack, count: Swift::Int, introSeconds: Swift::Double, category: Swift::String? = nil) -> [YuguAIKit::ShotRecord]
   final public func render(video: Foundation::URL, track: YuguAIKit::ReplayTrack, shots picked: [YuguAIKit::ShotRecord], out: Foundation::URL, engine: YuguAIKit::Engine) async throws
   @objc deinit
 }
@@ -721,6 +725,23 @@ public struct CoachNote {
   public var key: Swift::String
   public var value: Swift::Double
 }
+public struct ShotChecks : Swift::Codable, Swift::Equatable {
+  public var split: Swift::Bool?
+  public var turn: Swift::Bool?
+  public var front: Swift::Bool?
+  public var low: Swift::Bool?
+  public var swing: Swift::Double?
+  public var hold: Swift::Bool?
+  public var coil: Swift::Bool?
+  public var stance: Swift::Int?
+  public var tuck: Swift::Bool?
+  public var follow: Swift::Bool?
+  public var recover: Swift::Bool?
+  public init()
+  public static func == (a: YuguAIKit::ShotChecks, b: YuguAIKit::ShotChecks) -> Swift::Bool
+  public func encode(to encoder: any Swift::Encoder) throws
+  public init(from decoder: any Swift::Decoder) throws
+}
 public struct CoachResult {
   public var notes: [Swift::String : YuguAIKit::CoachNote]
   public var scores: [(Swift::String, Swift::Double)]
@@ -730,6 +751,11 @@ public struct CoachResult {
   public var stance: Swift::Double
 }
 public enum Coach {
+  public static func knee(_ p: YuguAIKit::PlayerPose) -> Swift::Double
+  public static func checks(_ tr: YuguAIKit::ReplayTrack, hit: Swift::Double, oppHit: Swift::Double?) -> YuguAIKit::ShotChecks
+  public static func serveChecks(_ tr: YuguAIKit::ReplayTrack, hit: Swift::Double) -> YuguAIKit::ShotChecks
+  public static func merged(_ known: YuguAIKit::ShotChecks?, _ fresh: YuguAIKit::ShotChecks) -> YuguAIKit::ShotChecks
+  public static func kneeCall(_ knees: [Swift::Double]) -> Swift::Bool?
   public static func assess(_ tr: YuguAIKit::ReplayTrack, hit: Swift::Double, category: Swift::String, index: Swift::Int) -> YuguAIKit::CoachResult?
 }
 public struct RosterPlayer : Swift::Codable, Swift::Identifiable, Swift::Equatable {

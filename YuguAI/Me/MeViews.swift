@@ -19,7 +19,7 @@ struct MeTab: View {
                 }
                 Section("画面图层") {
                     ForEach(LayerInfo.all) { l in
-                        Toggle(isOn: Binding(get: { lib.layerShown(l.layer) }, set: { if $0 != lib.layerShown(l.layer) { lib.toggleLayer(l.layer) } })) { Label(l.layer == .path ? "正反路线（在球场图上）" : l.name, systemImage: l.icon) }.tint(Color.okGreen)
+                        Toggle(isOn: Binding(get: { lib.layerShown(l.layer) }, set: { if $0 != lib.layerShown(l.layer) { lib.toggleLayer(l.layer) } })) { Label(l.layer == .path ? "侧身路线（在球场图上）" : l.name, systemImage: l.icon) }.tint(Color.okGreen)
                     }
                     Button("看教程") { tutorial = true }
                 }

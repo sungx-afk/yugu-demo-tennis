@@ -59,8 +59,11 @@ struct VideoItem: Codable, Identifiable {
     var liveSummary: SessionSummary?
     var cues = 0
     var coachFile: String?
+    var coachFiles: [String: String]?
+    var coachUsable: [String: Int]?
     var trackFile: String?
     var overlayFile: String?
+    var checks: [ShotChecks?]?
     var overlayMeta: String?
     var reelFile: String?
     var manualTitle: Bool?

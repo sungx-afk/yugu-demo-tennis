@@ -49,8 +49,7 @@ struct TrainTab: View {
                         Text("AI 看对手击球，耳机里实时提示你的步伐").font(.system(size: 16.5, weight: .medium)).opacity(0.8)
                         HStack(spacing: 8) {
                             cue("垫", "对手击球瞬间", true)
-                            cue("正", "来球在正手", false)
-                            cue("反", "来球在反手", false)
+                            cue("侧", "来球前提前侧身", false)
                         }
                     }
                     .foregroundStyle(.white).padding(.horizontal, 20).padding(.bottom, 14)
