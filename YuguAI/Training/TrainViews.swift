@@ -126,6 +126,7 @@ struct TrainingSessionView: View {
     @State var holding = false
     @State var fg = false
     @State var preparing = false
+    @State var begun = false
     init() {
         let u = UserDefaults.standard
         let r = SessionRunner(source: .camera, videoURL: nil, rightHanded: u.object(forKey: "rightHanded") == nil ? true : u.bool(forKey: "rightHanded"), mph: u.bool(forKey: "mph"), tutorMode: true, demoID: "board", voiceOn: true)
@@ -136,6 +137,7 @@ struct TrainingSessionView: View {
         ZStack {
             Color.black.ignoresSafeArea()
             CameraPreview(session: runner.camera.session).ignoresSafeArea()
+            if begun {
             LayerCanvas(runner: runner, layers: lib.layers).ignoresSafeArea()
             VideoChrome(tl: {
                 ChromeButton(icon: "xmark") { stop() }
@@ -149,13 +151,22 @@ struct TrainingSessionView: View {
             }, br: {
                 EmptyView()
             }, showBar: showBar, closeBar: { withAnimation { showBar = false } })
-            if !runner.ready {
-                Text(runner.status).font(.system(size: 16, weight: .semibold)).foregroundStyle(.white).padding(.horizontal, 16).padding(.vertical, 10).glass(20, dark: true)
+            } else {
+                StartGate(cam: runner.camera, ready: runner.ready && !ending, waiting: runner.status) {
+                    guard runner.ready, !ending else { return }
+                    begun = true
+                    runner.start()
+                }
+                VStack {
+                    HStack { ChromeButton(icon: "xmark") { stop() }; Spacer() }
+                    Spacer()
+                }
+                .padding(24)
             }
         }
         .persistentSystemOverlays(.hidden)
         .defersSystemGestures(on: .all)
-        .onAppear { setLandscape(true); Awake.hold(); runner.splitOn = lib.layers.contains(.cue); runner.callOn = lib.layers.contains(.call) }
+        .onAppear { setLandscape(true); Awake.hold(); runner.camera.record = false; runner.camera.start(); runner.splitOn = lib.layers.contains(.cue); runner.callOn = lib.layers.contains(.call) }
         .onChange(of: lib.layers) { _, l in runner.splitOn = l.contains(.cue); runner.callOn = l.contains(.call) }
         .onDisappear {
             Awake.release()
@@ -178,7 +189,6 @@ struct TrainingSessionView: View {
                 letGo()
                 return
             }
-            runner.start()
         }
         .onChange(of: runner.cueSeq) { _, _ in cueCount += 1 }
         .overlay { if let r = result { TrainingSummaryView(item: r) { setLandscape(false); dismiss() } } }
@@ -188,6 +198,16 @@ struct TrainingSessionView: View {
         guard !ending else { return }
         ending = true
         Task {
+            if !begun {
+                if !preparing {
+                    _ = await runner.stop()
+                    if holding { holding = false; await HeavyGate.shared.release() }
+                    letGo()
+                } else { _ = await runner.camera.stop() }
+                setLandscape(false)
+                dismiss()
+                return
+            }
             let wasPreparing = preparing
             let s = wasPreparing ? nil : await runner.stop()
             if !wasPreparing, holding { holding = false; await HeavyGate.shared.release(); letGo() }

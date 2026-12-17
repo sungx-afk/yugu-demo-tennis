@@ -142,24 +142,39 @@ import YuguAIKit
         let asset = AVURLAsset(url: url)
         guard let track = try await asset.loadTracks(withMediaType: .video).first else { return 0 }
         let fps = Double(try await track.load(.nominalFrameRate))
+        let duration = CMTimeGetSeconds(try await asset.load(.duration))
         let engine = try await Engine(modelsDir: EnginePaths.models)
         engine.singles = false
-        let reader = try AVAssetReader(asset: asset)
-        let out = AVAssetReaderTrackOutput(track: track, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
-        out.alwaysCopiesSampleData = false
-        reader.add(out); reader.startReading()
+        var windows: [(Double, Double)] = []
+        let lo = duration > 20 ? duration * 0.15 : 0
+        let hi = duration > 20 ? duration * 0.9 : duration
+        if hi - lo <= seconds { windows = [(lo, hi)] } else {
+            let n = 6, len = seconds / Double(n)
+            for k in 0..<n { let c = lo + (hi - lo) * (Double(k) + 0.5) / Double(n); windows.append((c - len / 2, c + len / 2)) }
+        }
+        let total = windows.reduce(0) { $0 + $1.1 - $1.0 }
         let stride = Engine.stride(fps: fps)
-        var i = 0, samples = 0, four = 0
-        while !Task.isCancelled, let sb = out.copyNextSampleBuffer(), let pb = CMSampleBufferGetImageBuffer(sb) {
-            defer { i += 1 }
-            let t = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sb))
-            if t > seconds { break }
-            engine.addFrame(copyPixelBuffer(pb), time: t)
-            if i % 30 == 0 { report(min(1, t / seconds)) }
-            guard i % stride == 0, let o = try? await engine.push(native: pb, index: i, time: t), let bx = o.boxes, !bx.isEmpty else { continue }
-            guard engine.courtPoint(normalized: CGPoint(x: 0.5, y: 0.9)) != nil else { continue }
-            samples += 1
-            if Engine.nearPair(bx, { engine.courtPoint(normalized: $0) }) { four += 1 }
+        var i = 0, samples = 0, four = 0, done = 0.0
+        for (w0, w1) in windows {
+            try Task.checkCancellation()
+            let reader = try AVAssetReader(asset: asset)
+            reader.timeRange = CMTimeRange(start: CMTime(seconds: w0, preferredTimescale: 600), end: CMTime(seconds: w1, preferredTimescale: 600))
+            let out = AVAssetReaderTrackOutput(track: track, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+            out.alwaysCopiesSampleData = false
+            reader.add(out); reader.startReading()
+            while !Task.isCancelled, let sb = out.copyNextSampleBuffer(), let pb = CMSampleBufferGetImageBuffer(sb) {
+                defer { i += 1 }
+                let t = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sb))
+                if t < w0 - 0.05 { continue }
+                engine.addFrame(copyPixelBuffer(pb), time: t)
+                if i % 30 == 0 { report(min(1, (done + t - w0) / max(total, 0.001))) }
+                guard i % stride == 0, let o = try? await engine.push(native: pb, index: i, time: t), let bx = o.boxes, !bx.isEmpty else { continue }
+                guard engine.courtPoint(normalized: CGPoint(x: 0.5, y: 0.9)) != nil else { continue }
+                samples += 1
+                if Engine.nearPair(bx, { engine.courtPoint(normalized: $0) }) { four += 1 }
+            }
+            reader.cancelReading()
+            done += w1 - w0
         }
         try Task.checkCancellation()
         return samples == 0 ? 0 : Double(four) / Double(samples)
@@ -178,9 +193,21 @@ import YuguAIKit
         item.duration = duration
         report(0, "加载模型…")
         let engine = try await Engine(modelsDir: EnginePaths.models)
+        engine.ballSync = true
         let np = item.doubles ? 4 : 2
         let tutor = TutorModels(path: EnginePaths.tutor + "/tutor.json").map { Tutor(models: $0, lefty: !rightHanded) }
         let processor = Processor(engine: engine, rightHanded: rightHanded, mph: mph, fps: fps, size: size, tutor: tutor, doubles: item.doubles, demoID: np == 4 ? "ids" : "distance")
+        if let lr = try? AVAssetReader(asset: asset) {
+            let lo = AVAssetReaderTrackOutput(track: track, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+            lr.add(lo); lr.startReading()
+            var lf: [CVPixelBuffer] = [], k = 0
+            while lf.count < 6, let sb = lo.copyNextSampleBuffer(), let raw = CMSampleBufferGetImageBuffer(sb) {
+                if k % 10 == 0 { lf.append(copyPixelBuffer(raw)) }
+                k += 1
+            }
+            lr.cancelReading()
+            await engine.lockCourt(frames: lf, time: 0)
+        }
         let overlay = OverlayTimeline.Recorder(rightHanded: rightHanded, doubles: item.doubles)
         let reader = try AVAssetReader(asset: asset)
         let out = AVAssetReaderTrackOutput(track: track, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])

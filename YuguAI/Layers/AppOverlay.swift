@@ -153,10 +153,10 @@ final class AppOverlay {
             } else if L.contains(.players), !L.contains(.path) {
                 for (pp, near) in [(f.near, true), (f.far, false)] { if let q = pp { Draw.dot(cg, rd.p(q.x, min(24.77, max(-1, q.y))), 7, cols[pid(near)]) } }
             }
-            if L.contains(.speed), let s = f.shots.last(where: { $0.speed != nil && $0.time <= t }), t - s.time < 3.5, let v = s.speed {
+            if L.contains(.speed), let s = f.shots.last(where: { $0.speed != nil && ($0.bounceTime ?? $0.time) + 0.35 <= t }), t - ((s.bounceTime ?? s.time) + 0.35) < 3.5, let v = s.speed {
                 speedCard(cg, CGRect(x: 1280 - 22 - 170, y: rd.y0 + rd.h + 8, width: 170, height: 66), s, v, f, cols[pid(s.nearHitter)])
             }
-        } else if L.contains(.speed), let s = f.shots.last(where: { $0.speed != nil && $0.time <= t }), t - s.time < 3.5, let v = s.speed {
+        } else if L.contains(.speed), let s = f.shots.last(where: { $0.speed != nil && ($0.bounceTime ?? $0.time) + 0.35 <= t }), t - ((s.bounceTime ?? s.time) + 0.35) < 3.5, let v = s.speed {
             speedCard(cg, CGRect(x: 40, y: tagY, width: 170, height: 66), s, v, f, cols[pid(s.nearHitter)])
         }
         if let st = ts {

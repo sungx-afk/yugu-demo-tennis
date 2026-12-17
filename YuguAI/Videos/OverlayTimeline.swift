@@ -59,6 +59,7 @@ struct OverlayTimeline: Codable {
                 switch h {
                 case .split(let at): tl.cues.append(Cue(kind: 0, at: at))
                 case .call(let fh, let at, _): tl.cues.append(Cue(kind: fh ? 1 : 2, at: at))
+                @unknown default: break
                 }
             }
         }

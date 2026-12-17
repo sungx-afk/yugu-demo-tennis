@@ -349,14 +349,19 @@ struct LayerExportSheet: View {
     @EnvironmentObject var lib: Library
     let item: VideoItem
     @StateObject var job = LayerRender()
+    @State var layers: OverlayLayers = []
+    func shown(_ l: OverlayLayers) -> Bool { layers.contains(l) && (l != .path || layers.contains(.court)) }
+    func toggle(_ l: OverlayLayers) {
+        if shown(l) { layers.remove(l) } else { layers.insert(l); if l == .path { layers.insert(.court) } }
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("导出带图层的视频").font(.system(size: 19, weight: .bold)).frame(maxWidth: .infinity).padding(.top, 22)
             Text("选择要显示的图层，导出后保存到相册。").font(.system(size: 15)).foregroundStyle(Color.sub)
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
                 ForEach(LayerInfo.all) { l in
-                    let on = lib.layerShown(l.layer)
-                    Button { lib.toggleLayer(l.layer) } label: {
+                    let on = shown(l.layer)
+                    Button { toggle(l.layer) } label: {
                         VStack(spacing: 6) {
                             Image(systemName: l.icon).font(.system(size: 18, weight: .semibold))
                             Text(l.name).font(.system(size: 14.5, weight: .semibold))
@@ -385,15 +390,16 @@ struct LayerExportSheet: View {
                         }
                     }
                 }
-                Button { job.start(item, layers: lib.layers, rh: lib.rightHanded, mph: lib.mph, lib: lib) } label: {
+                Button { job.start(item, layers: layers, rh: lib.rightHanded, mph: lib.mph, lib: lib) } label: {
                     Label("开始导出", systemImage: "square.and.arrow.down").font(.system(size: 17, weight: .bold)).foregroundStyle(Color(.systemBackground)).frame(maxWidth: .infinity).frame(height: 54).background(Capsule().fill(Color.primary))
                 }
-                .disabled(lib.layers.isEmpty)
+                .disabled(layers.isEmpty)
             }
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 20)
         .interactiveDismissDisabled(job.progress != nil)
+        .onAppear { layers = lib.layers.subtracting([.cue, .call]) }
     }
 }
 

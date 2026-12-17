@@ -1,3 +1,4 @@
+import Combine
 import AVFoundation
 import AVKit
 import PhotosUI
@@ -228,27 +229,37 @@ struct RecordView: View {
     @State var started = Date()
     @State var tick = 0.0
     @State var stopping = false
+    @State var begun = false
     let timer = Timer.publish(every: 0.5, on: .main, in: .common).autoconnect()
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
             CameraPreview(session: cam.session).ignoresSafeArea()
-            VStack {
-                HStack {
-                    HStack(spacing: 6) { Circle().fill(.red).frame(width: 10, height: 10); Text(timeText(tick)).monospacedDigit() }
-                        .font(.system(size: 17, weight: .semibold)).foregroundStyle(.white).padding(.horizontal, 14).padding(.vertical, 8).glass(18, dark: true)
+            if begun {
+                VStack {
+                    HStack {
+                        HStack(spacing: 6) { Circle().fill(.red).frame(width: 10, height: 10); Text(timeText(tick)).monospacedDigit() }
+                            .font(.system(size: 17, weight: .semibold)).foregroundStyle(.white).padding(.horizontal, 14).padding(.vertical, 8).glass(18, dark: true)
+                        Spacer()
+                    }
+                    Spacer()
+                    Button { stop() } label: {
+                        RoundedRectangle(cornerRadius: 8).fill(.red).frame(width: 30, height: 30).frame(width: 74, height: 74).overlay(Circle().stroke(.white, lineWidth: 4))
+                    }
+                }
+                .padding(24)
+            } else {
+                StartGate(cam: cam) { guard !stopping else { return }; cam.record = true; started = Date(); tick = 0; begun = true }
+                VStack {
+                    HStack { ChromeButton(icon: "xmark") { stop() }; Spacer() }
                     Spacer()
                 }
-                Spacer()
-                Button { stop() } label: {
-                    RoundedRectangle(cornerRadius: 8).fill(.red).frame(width: 30, height: 30).frame(width: 74, height: 74).overlay(Circle().stroke(.white, lineWidth: 4))
-                }
+                .padding(24)
             }
-            .padding(24)
         }
-        .onAppear { setLandscape(true); cam.record = true; cam.start(); started = Date(); Awake.hold() }
+        .onAppear { setLandscape(true); cam.record = false; cam.start(); Awake.hold() }
         .onDisappear { Awake.release() }
-        .onReceive(timer) { _ in tick = Date().timeIntervalSince(started) }
+        .onReceive(timer) { _ in if begun { tick = Date().timeIntervalSince(started) } }
         .statusBarHidden()
     }
     func stop() {
@@ -257,7 +268,7 @@ struct RecordView: View {
         Task {
             let u = await cam.stop()
             setLandscape(false)
-            guard let u else { done(nil); return }
+            guard begun, let u else { done(nil); return }
             let name = "rec_\(Int(Date().timeIntervalSince1970)).mp4"
             try? FileManager.default.moveItem(at: u, to: Library.url(name))
             var v = VideoItem(title: autoTitle(Date(), "录制"), file: name)
@@ -446,17 +457,18 @@ struct ClipsView: View {
     @EnvironmentObject var lib: Library
     let id: UUID
     @State var playing: URL?
+    @State var segs: [(Double, Double)] = []
     var body: some View {
         ScrollView {
             if let v = lib.item(id) {
                 VStack(alignment: .leading, spacing: 12) {
                     if let k = v.keptFile {
-                        Button { playing = Library.url(k) } label: { row("有效部分合集", "\(v.rallies.count) 个回合", k) }.buttonStyle(.plain)
+                        Button { playing = Library.url(k); segs = v.rallies.map { ($0.start, $0.end) } } label: { row("有效部分合集", "\(v.rallies.count) 个回合", k) }.buttonStyle(.plain)
                             .contextMenu { clipMenu(Library.url(k)) }
                     }
                     ForEach(Array(v.rallies.enumerated()), id: \.element.id) { k, r in
                         if let f = r.file {
-                            Button { playing = Library.url(f) } label: { row("回合 \(k + 1)", "\(r.shots) 拍 · \(timeText(r.end - r.start))", f) }.buttonStyle(.plain).appear(Double(k) * 0.05)
+                            Button { playing = Library.url(f); segs = [(r.start, r.end)] } label: { row("回合 \(k + 1)", "\(r.shots) 拍 · \(timeText(r.end - r.start))", f) }.buttonStyle(.plain).appear(Double(k) * 0.05)
                                 .contextMenu { clipMenu(Library.url(f)) }
                         }
                     }
@@ -470,7 +482,7 @@ struct ClipsView: View {
         .navigationTitle("片段").navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
         .fullScreenCover(item: Binding(get: { playing.map { IdentURL(url: $0) } }, set: { playing = $0?.url })) { u in
-            FullPlayer(url: u.url)
+            ClipPlayer(url: u.url, item: lib.item(id), segments: segs)
         }
     }
     @ViewBuilder func clipMenu(_ u: URL) -> some View {
@@ -501,49 +513,39 @@ struct LandscapePlayer: View {
     let item: VideoItem
     @Environment(\.dismiss) var dismiss
     @State var player: AVPlayer
+    @StateObject var c: PlaybackControl
     @State var now = 0.0
-    @State var playingOn = true
     @State var exporting: Double?
     @State var exportMsg: String?
     @State var exported: URL?
     let timer = Timer.publish(every: 0.1, on: .main, in: .common).autoconnect()
-    init(item: VideoItem) { self.item = item; _player = State(initialValue: AVPlayer(url: Library.url(item.file))) }
-    var current: ShotRecord? { item.shots.last { $0.time <= now && now - $0.time < 2.0 && $0.speed != nil } }
+    init(item: VideoItem) {
+        self.item = item
+        let p = AVPlayer(url: Library.url(item.file))
+        _player = State(initialValue: p)
+        _c = StateObject(wrappedValue: PlaybackControl(player: p, duration: item.duration))
+    }
+    var current: ShotRecord? { shotOnScreen(item.shots, at: now) }
     var rallyIndex: Int? { item.rallies.firstIndex { now >= $0.start && now <= $0.end } }
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
             PlayerLayerView(player: player).ignoresSafeArea()
-            GeometryReader { g in
-            let portrait = g.size.width < g.size.height
+            GestureSurface(onTap: { c.tap() }, onDoubleTap: { c.doubleTap($0) }, onDrag: { c.drag($0) }, onHold: { c.hold($0) }).ignoresSafeArea()
+            PlaybackHUD(c: c) { t in item.rallies.firstIndex { t >= $0.start && t <= $0.end }.map { "回合 \($0 + 1)" } }
             VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 10) {
-                    Button { player.pause(); setLandscape(false); dismiss() } label: { Image(systemName: "chevron.left").font(.system(size: 17, weight: .bold)).foregroundStyle(.white).frame(width: 44, height: 44).glass(22, dark: true) }
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(item.title).font(.system(size: 16, weight: .bold)).lineLimit(1)
-                        if let k = rallyIndex { Text("回合 \(k + 1)").font(.system(size: 13.5)).opacity(0.75) }
-                    }
-                    .foregroundStyle(.white).padding(.horizontal, 14).padding(.vertical, 6).glass(22, dark: true)
-                    Spacer()
-                    if !portrait { tools }
-                }
-                if portrait { HStack(spacing: 10) { tools; Spacer(minLength: 0) } }
-                Spacer()
                 HStack {
+                    if c.controls {
+                        Button { player.pause(); setLandscape(false); dismiss() } label: { Image(systemName: "chevron.left").font(.system(size: 17, weight: .bold)).foregroundStyle(.white).frame(width: 40, height: 40).glass(20, dark: true) }
+                            .transition(.opacity)
+                    }
                     Spacer()
-                    if let s = current, let v = speedShown(s.speed, from: item.unit) {
-                        HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            Text("\(v)").font(.system(size: 40, weight: .heavy).monospacedDigit()).foregroundStyle(Color.lime)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(unitName()).font(.system(size: 14.5, weight: .semibold))
-                                Text(shotName(s.category) + (s.bounceIn.map { $0 ? " · 界内" : " · 出界" } ?? "")).font(.system(size: 14.5)).opacity(0.8)
-                            }
-                            .foregroundStyle(.white)
-                        }
-                        .padding(.horizontal, 16).padding(.vertical, 8).glass(20, dark: true)
-                        .transition(.opacity)
+                    if let p = exporting {
+                        Text("导出中 \(Int(p * 100))%").font(.system(size: 14.5, weight: .semibold)).foregroundStyle(.white).padding(.horizontal, 12).padding(.vertical, 8).glass(18, dark: true)
                     }
                 }
+                Spacer()
+                HStack { Spacer(); if let s = current { SpeedCard(shot: s, unit: item.unit).transition(.opacity) } }
                 if let m = exportMsg {
                     HStack(spacing: 10) {
                         Text(m).font(.system(size: 16, weight: .semibold)).foregroundStyle(.white)
@@ -553,55 +555,31 @@ struct LandscapePlayer: View {
                     }
                     .padding(.horizontal, 16).padding(.vertical, 10).glass(20, dark: true)
                 }
-                timeline
+                if c.controls {
+                    ThinBar(c: c, now: now, marks: item.rallies.map { ($0.start, $0.end) }) { menu }
+                        .transition(.opacity)
+                }
             }
-            .padding(.horizontal, portrait ? 12 : 20).padding(.vertical, 14)
-            }
+            .padding(.horizontal, 16).padding(.vertical, 10)
         }
-        .onAppear { preferLandscape(); DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { preferLandscape() }; player.play() }
-        .onReceive(timer) { _ in now = player.currentTime().seconds.isFinite ? player.currentTime().seconds : 0 }
+        .onAppear { preferLandscape(); DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { preferLandscape() }; player.play(); c.scheduleHide() }
+        .onDisappear { player.pause() }
+        .onReceive(timer) { _ in now = c.now }
+        .persistentSystemOverlays(.hidden)
         .statusBarHidden()
     }
-    @ViewBuilder var tools: some View {
-        if item.analyzed {
-            Button { export() } label: {
-                HStack(spacing: 6) { Image(systemName: "square.and.arrow.down"); Text(exporting.map { "导出中 \(Int($0 * 100))%" } ?? "导出带球速视频") }
-                    .font(.system(size: 15.5, weight: .semibold)).foregroundStyle(.white).padding(.horizontal, 14).padding(.vertical, 10).glass(20, dark: true)
-            }
-            .disabled(exporting != nil)
-        }
-        if !item.rallies.isEmpty {
-            HStack(spacing: 14) {
-                Button { jump(-1) } label: { Image(systemName: "backward.fill") }
-                Text(rallyIndex.map { "回合 \($0 + 1) / \(item.rallies.count)" } ?? "\(item.rallies.count) 个回合").monospacedDigit()
-                Button { jump(1) } label: { Image(systemName: "forward.fill") }
-            }
-            .font(.system(size: 15.5, weight: .semibold)).foregroundStyle(.white).padding(.horizontal, 14).padding(.vertical, 10).glass(20, dark: true)
-        }
-    }
-    var timeline: some View {
-        HStack(spacing: 14) {
-            Button { if playingOn { player.pause() } else { player.play() }; playingOn.toggle() } label: { Image(systemName: playingOn ? "pause.fill" : "play.fill").font(.system(size: 20)).foregroundStyle(.white) }
-            Text(timeText(now)).font(.system(size: 15.5, weight: .semibold).monospacedDigit()).foregroundStyle(.white)
-            GeometryReader { g in
-                let d = max(item.duration, 1)
-                ZStack(alignment: .leading) {
-                    Capsule().fill(.white.opacity(0.22)).frame(height: 6)
-                    ForEach(item.rallies) { r in
-                        Capsule().fill(Color.lime).frame(width: max(3, g.size.width * (r.end - r.start) / d), height: 6).offset(x: g.size.width * r.start / d)
-                    }
-                    Circle().fill(.white).frame(width: 16, height: 16).offset(x: g.size.width * min(1, now / d) - 8)
+    var menu: some View {
+        Menu {
+            if !item.rallies.isEmpty {
+                Section(rallyIndex.map { "回合 \($0 + 1) / \(item.rallies.count)" } ?? "\(item.rallies.count) 个回合") {
+                    Button { jump(-1) } label: { Label("上一个回合", systemImage: "backward.fill") }
+                    Button { jump(1) } label: { Label("下一个回合", systemImage: "forward.fill") }
                 }
-                .frame(maxHeight: .infinity)
-                .contentShape(Rectangle())
-                .gesture(DragGesture(minimumDistance: 0).onEnded { v in
-                    player.seek(to: CMTime(seconds: max(0, min(1, v.location.x / g.size.width)) * d, preferredTimescale: 600))
-                })
             }
-            .frame(height: 30)
-            Text(timeText(item.duration)).font(.system(size: 15.5, weight: .semibold).monospacedDigit()).foregroundStyle(.white)
-        }
-        .padding(.horizontal, 18).padding(.vertical, 12).glass(24, dark: true)
+            if item.analyzed {
+                Button { export() } label: { Label("导出带球速视频", systemImage: "square.and.arrow.down") }.disabled(exporting != nil)
+            }
+        } label: { Image(systemName: "ellipsis").font(.system(size: 16, weight: .bold)).foregroundStyle(.white).frame(width: 30, height: 26) }
     }
     func export() {
         exporting = 0; exportMsg = nil
@@ -617,9 +595,10 @@ struct LandscapePlayer: View {
     func jump(_ dir: Int) {
         guard !item.rallies.isEmpty else { return }
         let k: Int
-        if let c = rallyIndex { k = max(0, min(item.rallies.count - 1, c + dir)) }
+        if let cur = rallyIndex { k = max(0, min(item.rallies.count - 1, cur + dir)) }
         else { k = dir > 0 ? (item.rallies.firstIndex { $0.start > now } ?? item.rallies.count - 1) : (item.rallies.lastIndex { $0.end < now } ?? 0) }
-        player.seek(to: CMTime(seconds: item.rallies[k].start, preferredTimescale: 600))
+        c.seek(item.rallies[k].start)
+        c.showControls()
     }
 }
 

@@ -154,6 +154,7 @@ struct VideoItem: Codable, Identifiable {
             case .new:
                 let p = RosterPlayer(name: Roster.freshName(taken: Set(roster.map(\.name)), seed: roster.count + pid), vector: vec[pid]!)
                 roster.append(p); v.players[k].rosterID = p.id.uuidString; v.players[k].name = p.name
+            @unknown default: break
             }
         }
         saveRoster()

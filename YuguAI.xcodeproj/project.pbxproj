@@ -31,6 +31,8 @@
 		B5E8031055CD4CB39DA53F80 /* PlaybackViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = C711BD92FEF7490A89B38883 /* PlaybackViews.swift */; };
 		C251547CC4094E6CA0139CBE /* PlayerScreens.swift in Sources */ = {isa = PBXBuildFile; fileRef = 474DCF8429CC4DD0AB9794F0 /* PlayerScreens.swift */; };
 		6345708A34C54A62B3CB8642 /* RadarTracker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43BD8578F7C2428194CBD0E0 /* RadarTracker.swift */; };
+		5BD5FA208D23FE32BFF20178 /* PlayerKit.swift in Sources */ = {isa = PBXBuildFile; fileRef = 644C9750FB118AA521000991 /* PlayerKit.swift */; };
+		00A18CCBD7D1C922BFD6044C /* StartGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA55B7C6CD16E4D01AD7891F /* StartGate.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -73,6 +75,8 @@
 		C711BD92FEF7490A89B38883 /* PlaybackViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackViews.swift; sourceTree = "<group>"; };
 		474DCF8429CC4DD0AB9794F0 /* PlayerScreens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerScreens.swift; sourceTree = "<group>"; };
 		43BD8578F7C2428194CBD0E0 /* RadarTracker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RadarTracker.swift; sourceTree = "<group>"; };
+		644C9750FB118AA521000991 /* PlayerKit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerKit.swift; sourceTree = "<group>"; };
+		AA55B7C6CD16E4D01AD7891F /* StartGate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StartGate.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -107,6 +111,8 @@
 				C711BD92FEF7490A89B38883 /* PlaybackViews.swift */,
 				474DCF8429CC4DD0AB9794F0 /* PlayerScreens.swift */,
 				43BD8578F7C2428194CBD0E0 /* RadarTracker.swift */,
+				644C9750FB118AA521000991 /* PlayerKit.swift */,
+				AA55B7C6CD16E4D01AD7891F /* StartGate.swift */,
 			);
 			path = Videos;
 			sourceTree = "<group>";
@@ -307,6 +313,8 @@
 				B5E8031055CD4CB39DA53F80 /* PlaybackViews.swift in Sources */,
 				C251547CC4094E6CA0139CBE /* PlayerScreens.swift in Sources */,
 				6345708A34C54A62B3CB8642 /* RadarTracker.swift in Sources */,
+				5BD5FA208D23FE32BFF20178 /* PlayerKit.swift in Sources */,
+				00A18CCBD7D1C922BFD6044C /* StartGate.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

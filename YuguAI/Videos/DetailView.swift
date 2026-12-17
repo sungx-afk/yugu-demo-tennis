@@ -15,6 +15,8 @@ struct VideoDetailView: View {
     @State var cutting: String?
     @State var live: VideoItem?
     @State var exporting: VideoItem?
+    @State var pickMode = false
+    @State var pendingMode: Int?
     var body: some View {
         ScrollView {
             if let v = lib.item(id) {
@@ -29,7 +31,23 @@ struct VideoDetailView: View {
                     }
                     .buttonStyle(.plain).appear(0)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(v.title).font(.system(size: 24, weight: .bold))
+                        if v.analyzed && !v.players.isEmpty && !v.file.isEmpty {
+                            HStack(spacing: 8) {
+                                Text(baseTitle(v)).font(.system(size: 24, weight: .bold)).lineLimit(1)
+                                Button { pickMode = true } label: {
+                                    HStack(spacing: 4) {
+                                        Text(v.doubles ? "双打" : "单打")
+                                        Image(systemName: "chevron.down").font(.system(size: 12, weight: .bold))
+                                    }
+                                    .font(.system(size: 17, weight: .bold)).foregroundStyle(Color.ink)
+                                    .padding(.horizontal, 12).frame(height: 32).background(Capsule().fill(Color.lime))
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(Analyzer.running[v.id]?.active == true)
+                            }
+                        } else {
+                            Text(v.title).font(.system(size: 24, weight: .bold))
+                        }
                         Text(meta(v)).font(.system(size: 15.5)).foregroundStyle(Color.sub)
                     }
                     .appear(0.04)
@@ -56,12 +74,12 @@ struct VideoDetailView: View {
                         }()) { live = v }
                         row("square.and.arrow.down.on.square", .cyan, "导出带图层的视频", "选好图层，生成一段新视频存进相册") { exporting = v }
                         if let k = v.keptFile {
-                            row("scissors", .orange, "有效部分合集", "去掉捡球和空档 · \(v.rallies.count) 个回合") { clip = Library.url(k) }
+                            row("scissors", .orange, "有效部分合集 · 带球速", "去掉捡球和空档 · \(v.rallies.count) 个回合") { clip = Library.url(k) }
                         } else if v.analyzed && !v.rallies.isEmpty {
                             row("scissors", .orange, cutting == "kept" ? "正在合成…" : "合成有效部分", "去掉捡球和空档，合成一个完整视频") { cutKept(v) }
                         }
                         if v.rallies.contains(where: { $0.file != nil }) {
-                            row("rectangle.split.2x1.fill", .purple, "回合片段", "每个回合单独一段 · \(v.rallies.filter { $0.file != nil }.count) 段") { path.append(.clips(v.id)) }
+                            row("rectangle.split.2x1.fill", .purple, "回合片段 · 带球速", "每个回合单独一段 · \(v.rallies.filter { $0.file != nil }.count) 段") { path.append(.clips(v.id)) }
                         } else if v.analyzed && !v.rallies.isEmpty {
                             row("rectangle.split.2x1.fill", .purple, cutting == "rallies" ? "正在剪辑…" : "剪成回合片段", "每个有效回合一段") { cutRallies(v) }
                         }
@@ -117,6 +135,16 @@ struct VideoDetailView: View {
             Button("取消", role: .cancel) {}
             Button("好") { lib.rename(id, newName) }
         }
+        .confirmationDialog("这个视频是单打还是双打？", isPresented: $pickMode, titleVisibility: .visible) {
+            Button("单打") { setMode(1) }
+            Button("双打") { setMode(2) }
+            Button("让 AI 自动判断") { setMode(0) }
+            Button("取消", role: .cancel) {}
+        } message: { Text("改了之后会按新设定重新分析这个视频。") }
+        .confirmationDialog("重新分析会重新识别每一拍", isPresented: Binding(get: { pendingMode != nil }, set: { if !$0 { pendingMode = nil } }), titleVisibility: .visible) {
+            Button("继续重新分析", role: .destructive) { if let m = pendingMode { pendingMode = nil; applyMode(m) } }
+            Button("取消", role: .cancel) { pendingMode = nil }
+        } message: { Text("核对过的击球人会重置；球员名字会按外貌重新对上（认不准的会给新名字）。") }
         .confirmationDialog("删除这个视频？", isPresented: $deleting, titleVisibility: .visible) {
             Button("删除", role: .destructive) {
                 guard let v = lib.item(id) else { return }
@@ -127,7 +155,26 @@ struct VideoDetailView: View {
         .fullScreenCover(item: $playing) { v in LandscapePlayer(item: v) }
         .fullScreenCover(item: $live) { v in LivePlayView(item: v) }
         .sheet(item: $exporting) { v in LayerExportSheet(item: v).presentationDetents([.height(560)]) }
-        .fullScreenCover(item: Binding(get: { clip.map { IdentURL(url: $0) } }, set: { clip = $0?.url })) { u in FullPlayer(url: u.url) }
+        .fullScreenCover(item: Binding(get: { clip.map { IdentURL(url: $0) } }, set: { clip = $0?.url })) { u in ClipPlayer(url: u.url, item: lib.item(id), segments: (lib.item(id)?.rallies ?? []).map { ($0.start, $0.end) }) }
+    }
+    func baseTitle(_ v: VideoItem) -> String {
+        guard v.manualTitle != true else { return v.title }
+        for k in [" · 单打", " · 双打"] where v.title.hasSuffix(k) { return String(v.title.dropLast(k.count)) + " ·" }
+        return v.title
+    }
+    func setMode(_ m: Int) {
+        guard let v = lib.item(id) else { return }
+        if m == (v.playMode ?? 0) { return }
+        if m != 0 && (v.playMode ?? 0) == 0 && v.doubles == (m == 2) {
+            var w = v; w.playMode = m; lib.upsert(w); return
+        }
+        if v.shotsChecked == true { pendingMode = m } else { applyMode(m) }
+    }
+    func applyMode(_ m: Int) {
+        guard var v = lib.item(id) else { return }
+        v.playMode = m
+        lib.upsert(v)
+        Analyzer.restart(id, lib: lib)
     }
     func meta(_ v: VideoItem) -> String {
         let d = v.date.formatted(date: .abbreviated, time: .shortened)

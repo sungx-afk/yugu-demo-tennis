@@ -55,6 +55,7 @@ actor Processor {
 
     func step(_ buf: CVPixelBuffer, index: Int, time: Double) async -> (PanelState, Observation?, [Tutor.Hint], TutorState?) {
         guard let obs = try? await engine.push(native: buf, index: index, time: time) else { return (logic.state, nil, [], tutor?.state) }
+        for f in engine.pollFlights(now: time) { logic.setFlightSpeed(time: f.t, kmh: f.v0, serve: f.serve, onlyServe: f.only) }
         if collectReplay { replayTrack.add(obs) }
         queue.append((obs, time))
         await drain()
@@ -236,14 +237,35 @@ final class CameraSource: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         return out
     }
 
+    private(set) var device: AVCaptureDevice?
+    private var configured = false
+    private(set) var oneX: CGFloat = 1
+    var minZoom: Double { guard let d = device else { return 1 }; return Double(d.minAvailableVideoZoomFactor / oneX) }
+    var maxZoom: Double { guard let d = device else { return 1 }; return min(2, Double(d.maxAvailableVideoZoomFactor / oneX)) }
+    var zoom: Double { guard let d = device else { return 1 }; return Double(d.videoZoomFactor / oneX) }
+    func setZoom(_ z: Double) {
+        guard let d = device else { return }
+        let f = max(d.minAvailableVideoZoomFactor, min(d.maxAvailableVideoZoomFactor, CGFloat(z) * oneX))
+        guard (try? d.lockForConfiguration()) != nil else { return }
+        d.videoZoomFactor = f
+        d.unlockForConfiguration()
+    }
+
     func start() {
+        guard !configured else { if !session.isRunning { DispatchQueue.global().async { self.session.startRunning() } }; return }
+        configured = true
         session.beginConfiguration()
         session.sessionPreset = .hd1280x720
-        if let dev = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back),
+        let types: [AVCaptureDevice.DeviceType] = [.builtInTripleCamera, .builtInDualWideCamera, .builtInWideAngleCamera]
+        if let dev = types.lazy.compactMap({ AVCaptureDevice.default($0, for: .video, position: .back) }).first,
            let input = try? AVCaptureDeviceInput(device: dev), session.canAddInput(input) {
             session.addInput(input)
+            device = dev
+            if dev.isVirtualDevice, let s = dev.virtualDeviceSwitchOverVideoZoomFactors.first { oneX = CGFloat(truncating: s) }
             try? dev.lockForConfiguration()
             dev.activeVideoMinFrameDuration = CMTime(value: 1, timescale: 30)
+            if dev.isGeometricDistortionCorrectionSupported { dev.isGeometricDistortionCorrectionEnabled = true }
+            dev.videoZoomFactor = max(dev.minAvailableVideoZoomFactor, min(dev.maxAvailableVideoZoomFactor, oneX))
             dev.unlockForConfiguration()
         }
         let out = AVCaptureVideoDataOutput()
@@ -387,6 +409,7 @@ final class CameraSource: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
             switch h {
             case .split(let at): if splitOn { playHint("dian", at: at); cueSeq += 1 }
             case .call(_, let at, _): if callOn { playHint("ce", at: at); cueSeq += 1 }
+            @unknown default: break
             }
         }
         if let ts = r.3 { tutorState = ts }
@@ -430,7 +453,7 @@ final class CameraSource: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
                 }
                 let r = await processor.step(pb, index: i, time: t)
                 let dfr: DemoFrame? = await processor.demo ? processor.demoFrame() : nil
-                await MainActor.run { self?.apply(r); if let dfr { self?.demo = dfr } }
+                await MainActor.run { [weak self] in self?.apply(r); if let dfr { self?.demo = dfr } }
             }
         }
     }

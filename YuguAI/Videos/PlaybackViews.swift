@@ -1,3 +1,4 @@
+import Combine
 import AVFoundation
 import SwiftUI
 import YuguAIKit
@@ -16,11 +17,16 @@ struct TimelinePlayRound: View {
     @State private var paused = false
     @State private var ended = false
     @State private var endObs: NSObjectProtocol?
+    @StateObject private var c: PlaybackControl
+    @State private var now = 0.0
+    private let tick = Timer.publish(every: 0.1, on: .main, in: .common).autoconnect()
     private var shots: [ShotRecord] { shotsShown(item.shots, from: item.unit) }
 
     init(item: VideoItem, tl: OverlayTimeline, done: @escaping () -> Void) {
         self.item = item; self.tl = tl; self.done = done
-        _player = State(initialValue: AVPlayer(url: Library.url(item.file)))
+        let p = AVPlayer(url: Library.url(item.file))
+        _player = State(initialValue: p)
+        _c = StateObject(wrappedValue: PlaybackControl(player: p, duration: item.duration))
     }
 
     var body: some View {
@@ -53,6 +59,16 @@ struct TimelinePlayRound: View {
             }
             .ignoresSafeArea()
             .allowsHitTesting(false)
+            GestureSurface(onTap: { c.tap() }, onDoubleTap: { c.doubleTap($0) }, onDrag: { c.drag($0) }, onHold: { c.hold($0) }).ignoresSafeArea()
+            PlaybackHUD(c: c) { t in item.rallies.firstIndex { t >= $0.start && t <= $0.end }.map { "回合 \($0 + 1)" } }
+            if c.controls && !ended {
+                VStack {
+                    Spacer()
+                    ThinBar(c: c, now: now, marks: item.rallies.map { ($0.start, $0.end) }) { EmptyView() }
+                        .padding(.horizontal, 96).padding(.bottom, 14)
+                }
+                .transition(.opacity)
+            }
             VideoChrome(tl: {
                 ChromeButton(icon: "xmark") { close() }
             }, bl: {
@@ -61,7 +77,7 @@ struct TimelinePlayRound: View {
                 ChromeChip(text: paused ? "已暂停" : "AI 回放", dot: paused ? nil : Color.okGreen)
             }, br: {
                 if !ended {
-                    ChromeButton(icon: paused ? "play.fill" : "pause.fill") { paused.toggle(); if paused { player.pause() } else { player.play() } }
+                    ChromeButton(icon: paused ? "play.fill" : "pause.fill") { c.toggle() }
                 }
             }, showBar: showBar, closeBar: { withAnimation { showBar = false } })
             if ended {
@@ -81,8 +97,11 @@ struct TimelinePlayRound: View {
             Awake.hold()
             if hints == nil { hints = HintPlayer() }
             player.play()
+            c.onToggle = { paused = !c.isPlaying }
+            c.scheduleHide()
             endObs = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: player.currentItem, queue: .main) { _ in withAnimation { ended = true } }
         }
+        .onReceive(tick) { _ in now = c.now; if ended && now < c.dur - 0.5 { ended = false; paused = false; player.play() } }
         .onDisappear {
             Awake.release(); player.pause()
             if let endObs { NotificationCenter.default.removeObserver(endObs) }
@@ -92,7 +111,7 @@ struct TimelinePlayRound: View {
     private func cues(_ t: Double) {
         if t < lastT - 0.2 { nextCue = tl.cues.firstIndex { $0.at >= t } ?? tl.cues.count }
         lastT = t
-        guard !paused else { return }
+        guard !paused, !c.fast, c.seekTarget == nil else { return }
         while nextCue < tl.cues.count, tl.cues[nextCue].at < t + 0.25 {
             let c = tl.cues[nextCue]; nextCue += 1
             guard c.at >= t - 0.1 else { continue }
@@ -106,6 +125,7 @@ struct TimelinePlayRound: View {
         withAnimation { ended = false }
         paused = false
         player.seek(to: .zero) { _ in player.play() }
+        c.showControls()
     }
     private func close() { player.pause(); done() }
 }
