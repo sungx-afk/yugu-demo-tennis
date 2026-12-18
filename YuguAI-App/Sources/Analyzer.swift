@@ -10,7 +10,15 @@ import YuguAIKit
         let j = Analyzer(); running[id] = j; return j
     }
     static func start(_ id: UUID, lib: Library) {
-        guard let v = lib.item(id), !v.file.isEmpty else { return }
+        guard var v = lib.item(id), !v.file.isEmpty else { return }
+        guard MadeJob.sceneActive else {
+            let j = job(id)
+            guard !j.active else { return }
+            j.isPaused = true; j.status = "已暂停"
+            if !paused.contains(id) { paused.append(id) }
+            if v.pendingAnalysis != true { v.pendingAnalysis = true; lib.upsert(v) }
+            return
+        }
         job(id).run(v, lib: lib)
     }
     static func restart(_ id: UUID, lib: Library) {
@@ -94,13 +102,27 @@ import YuguAIKit
             if var m = lib.item(id) { m.runMark = token; lib.upsert(m) }
             do {
                 var v = lib.item(id) ?? item
+                let pre = v.needsPrep == true ? 0.1 : 0.0
+                if v.needsPrep == true {
+                    let url = Library.url(v.file)
+                    status = "正在检查画面方向…"
+                    await uprightCopy(url) { p in if me == self.runID { self.progress = 0.04 * p; self.status = "正在把画面转正…" } }
+                    try Task.checkCancellation()
+                    if me == runID { progress = 0.04; status = "正在检查画面黑边…" }
+                    await cropBars(url) { p in if me == self.runID { self.progress = 0.04 + 0.06 * p; self.status = "正在裁掉画面黑边…" } }
+                    try Task.checkCancellation()
+                    guard me == runID else { throw CancellationError() }
+                    if let d = try? await AVURLAsset(url: url).load(.duration) { v.duration = CMTimeGetSeconds(d) }
+                    v.needsPrep = nil
+                    if var cur = lib.item(id) { cur.needsPrep = nil; cur.duration = v.duration; lib.upsert(cur) }
+                }
                 if (v.playMode ?? 0) == 0 {
                     status = "AI 正在判断单打还是双打…"
-                    let share = try await Self.doublesShare(Library.url(v.file)) { p in Task { @MainActor in if me == self.runID { self.progress = 0.1 * p } } }
+                    let share = try await Self.doublesShare(Library.url(v.file)) { p in Task { @MainActor in if me == self.runID { self.progress = pre + 0.1 * p } } }
                     v.doublesShare = share
                     v.doubles = share >= 0.3
                 } else { v.doubles = v.playMode == 2 }
-                let base = (v.playMode ?? 0) == 0 ? 0.1 : 0.0
+                let base = pre + ((v.playMode ?? 0) == 0 ? 0.1 : 0.0)
                 let out0 = try await Self.analyze(v, rightHanded: rh, mph: mph) { p, s in
                     Task { @MainActor in if me == self.runID { self.progress = base + (1 - base) * p; self.status = s } }
                 }

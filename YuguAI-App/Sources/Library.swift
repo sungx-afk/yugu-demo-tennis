@@ -73,6 +73,7 @@ struct VideoItem: Codable, Identifiable {
     var playMode: Int?
     var doublesShare: Double?
     var pendingAnalysis: Bool?
+    var needsPrep: Bool?
     var analysisTries: Int?
     var runMark: String?
     var rallies: [RallyClip] = []

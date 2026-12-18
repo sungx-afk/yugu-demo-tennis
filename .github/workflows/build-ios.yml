@@ -25,7 +25,7 @@ jobs:
       - name: Verify LFS model files
         run: |
           set -euo pipefail
-          for f in Frameworks/YuguAIKit.xcframework/*/YuguAIKit.framework/models/yugu-ai.mlmodelc/weights/weight.bin; do
+          for f in YuguAIKit.xcframework/*/YuguAIKit.framework/models/yugu-ai.mlmodelc/weights/weight.bin; do
             [ -f "$f" ] || continue
             if head -c 120 "$f" | grep -q "git-lfs.github.com"; then
               echo "::error::LFS pointer found instead of real model file: $f"
@@ -85,13 +85,14 @@ jobs:
           : "${APP_STORE_CONNECT_API_KEY_PATH:?Missing App Store Connect API key path}"
 
           xcodebuild \
-            -project YuguAI.xcodeproj \
+            -project YuguAI-App/YuguAI.xcodeproj \
             -scheme YuguAI \
             -configuration Release \
             -destination generic/platform=iOS \
             -archivePath "$RUNNER_TEMP/YuguAI.xcarchive" \
             MARKETING_VERSION="$MARKETING_VERSION" \
             CURRENT_PROJECT_VERSION="$CURRENT_PROJECT_VERSION" \
+            PRODUCT_BUNDLE_IDENTIFIER=com.yugusoft.tennis \
             CODE_SIGN_STYLE=Automatic \
             CODE_SIGN_IDENTITY="" \
             DEVELOPMENT_TEAM="$TEAM_ID" \

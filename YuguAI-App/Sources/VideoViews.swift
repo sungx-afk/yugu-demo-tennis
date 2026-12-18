@@ -166,6 +166,9 @@ struct AddVideoSheet: View {
     @State var pick: PhotosPickerItem?
     @State var recording = false
     @State var loading = false
+    @State var stage = ""
+    @State var frac = 0.0
+    @State var failed: String?
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             Text(live == nil ? "添加视频" : "开始训练").font(.system(size: 17, weight: .bold)).frame(maxWidth: .infinity).padding(.top, 22)
@@ -189,26 +192,62 @@ struct AddVideoSheet: View {
                 Button { recording = true } label: { tile("video.fill", .okGreen, "只录像", "不做实时提示，录下整场，之后再让 AI 分析") }
                 PhotosPicker(selection: $pick, matching: .videos) { tile("arrow.up", .blue, "上传已有视频", "从相册选一段网球视频") }
             }
-            if loading { HStack { ProgressView(); Text("正在导入…").foregroundStyle(Color.sub) }.frame(maxWidth: .infinity) }
+            if loading {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text(stage).foregroundStyle(Color.sub)
+                        Spacer()
+                        Text("\(Int((frac * 100).rounded()))%").font(.system(size: 15, weight: .semibold).monospacedDigit()).foregroundStyle(Color.sub)
+                    }
+                    ProgressView(value: frac).tint(.blue)
+                }
+                .font(.system(size: 15))
+            } else if let failed {
+                Text(failed).font(.system(size: 15)).foregroundStyle(.red)
+            }
             Spacer()
         }
         .padding(.horizontal, 20)
+        .interactiveDismissDisabled(loading)
         .onChange(of: pick) { _, p in
             guard let p else { return }
-            loading = true
+            loading = true; frac = 0; failed = nil; stage = "正在从相册读取视频…"
+            pick = nil
             Task {
-                if let m = try? await p.loadTransferable(type: PickedMovie.self) {
-                    await uprightCopy(m.url)
-                    await cropBars(m.url)
+                let bg = UIApplication.shared.beginBackgroundTask(withName: "import")
+                defer { UIApplication.shared.endBackgroundTask(bg) }
+                let m = await Self.load(p, { f in frac = max(frac, f) })
+                let tracks = m == nil ? [] : ((try? await AVURLAsset(url: m!.url).loadTracks(withMediaType: .video)) ?? [])
+                if let m, tracks.isEmpty {
+                    try? FileManager.default.removeItem(at: m.url)
+                    loading = false; failed = "这个视频读不出画面，换一段试试（相机录的视频最稳）"
+                    return
+                }
+                if let m {
+                    frac = 1
                     var v = VideoItem(title: "", file: m.url.lastPathComponent)
+                    v.needsPrep = true
                     if let d = await videoDate(m.url) { v.date = d }
                     if let d = try? await AVURLAsset(url: m.url).load(.duration) { v.duration = CMTimeGetSeconds(d) }
                     v.title = autoTitle(v.date, "上传")
                     lib.upsert(v); loading = false; added(v.id)
-                } else { loading = false }
+                } else { loading = false; failed = "没能从相册读出这段视频，请再选一次（iCloud 里的视频要先下载到手机）" }
             }
         }
         .fullScreenCover(isPresented: $recording) { RecordView { id in recording = false; if let id { added(id) } } }
+    }
+    static func load(_ p: PhotosPickerItem, _ report: @escaping @MainActor (Double) -> Void) async -> PickedMovie? {
+        await withCheckedContinuation { c in
+            var obs: NSKeyValueObservation?
+            let pr = p.loadTransferable(type: PickedMovie.self) { r in
+                obs?.invalidate()
+                c.resume(returning: try? r.get())
+            }
+            obs = pr.observe(\.fractionCompleted, options: [.initial, .new]) { pr, _ in
+                let f = pr.fractionCompleted
+                Task { @MainActor in report(f) }
+            }
+        }
     }
     func tile(_ icon: String, _ c: Color, _ a: String, _ d: String) -> some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -659,7 +698,7 @@ struct FullPlayer: View {
 }
 
 
-func cropBars(_ url: URL) async {
+func cropBars(_ url: URL, progress: @escaping @MainActor (Double) -> Void = { _ in }) async {
     let asset = AVURLAsset(url: url)
     guard let t = try? await asset.loadTracks(withMediaType: .video).first, let dur = try? await asset.load(.duration), dur.seconds > 1,
           let size = try? await t.load(.naturalSize), let tf = try? await t.load(.preferredTransform), tf.isIdentity else { return }
@@ -698,7 +737,7 @@ func cropBars(_ url: URL) async {
     let sx = size.width / CGFloat(W), sy = size.height / CGFloat(H)
     let r = CGRect(x: (CGFloat(x0) * sx).rounded(.up), y: (CGFloat(y0) * sy).rounded(.up), width: (CGFloat(x1 - x0) * sx).rounded(.down), height: (CGFloat(y1 - y0) * sy).rounded(.down))
     let rect = CGRect(x: r.minX, y: r.minY, width: CGFloat(Int(r.width) / 2 * 2), height: CGFloat(Int(r.height) / 2 * 2))
-    guard let fd = try? await t.load(.minFrameDuration) else { return }
+    let fd = await steadyFrame(t)
     let comp = AVMutableComposition(), range = CMTimeRange(start: .zero, duration: dur)
     guard let ct = comp.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid), (try? ct.insertTimeRange(range, of: t, at: .zero)) != nil else { return }
     for at in (try? await asset.loadTracks(withMediaType: .audio)) ?? [] {
@@ -706,7 +745,7 @@ func cropBars(_ url: URL) async {
     }
     let m = AVMutableVideoComposition()
     m.renderSize = rect.size
-    m.frameDuration = fd.isValid && fd.seconds > 0 ? fd : CMTime(value: 1, timescale: 30)
+    m.frameDuration = fd
     let ins = AVMutableVideoCompositionInstruction(); ins.timeRange = range
     let li = AVMutableVideoCompositionLayerInstruction(assetTrack: ct); li.setTransform(CGAffineTransform(translationX: -rect.minX, y: -rect.minY), at: .zero)
     ins.layerInstructions = [li]; m.instructions = [ins]
@@ -715,12 +754,28 @@ func cropBars(_ url: URL) async {
     try? FileManager.default.removeItem(at: tmp)
     ex.videoComposition = m
     do {
-        try await ex.export(to: tmp, as: .mp4)
+        try await exportShowing(ex, to: tmp, progress)
         _ = try FileManager.default.replaceItemAt(url, withItemAt: tmp)
     } catch { try? FileManager.default.removeItem(at: tmp) }
 }
 
-func uprightCopy(_ url: URL) async {
+func steadyFrame(_ t: AVAssetTrack) async -> CMTime {
+    let nf = Double((try? await t.load(.nominalFrameRate)) ?? 0)
+    guard nf >= 1, nf <= 480 else { return CMTime(value: 1, timescale: 30) }
+    return CMTime(value: 1000, timescale: CMTimeScale((nf * 1000).rounded()))
+}
+
+func exportShowing(_ ex: AVAssetExportSession, to url: URL, _ progress: @escaping @MainActor (Double) -> Void) async throws {
+    let watch = Task {
+        for await st in ex.states(updateInterval: 0.25) {
+            if case .exporting(let p) = st { let f = p.fractionCompleted; await progress(f) }
+        }
+    }
+    defer { watch.cancel() }
+    try await ex.export(to: url, as: .mp4)
+}
+
+func uprightCopy(_ url: URL, progress: @escaping @MainActor (Double) -> Void = { _ in }) async {
     let asset = AVURLAsset(url: url)
     guard let t = try? await asset.loadTracks(withMediaType: .video).first, let tf = try? await t.load(.preferredTransform) else { return }
     var src: AVAsset = asset
@@ -728,7 +783,8 @@ func uprightCopy(_ url: URL) async {
     if tf.isIdentity {
         guard let engine = try? await Engine(modelsDir: EnginePaths.models) else { return }
         let a = await Upright.detect(asset: asset, track: t, engine: engine)
-        guard a != 0, let size = try? await t.load(.naturalSize), let dur = try? await asset.load(.duration), let fd = try? await t.load(.minFrameDuration) else { return }
+        guard a != 0, let size = try? await t.load(.naturalSize), let dur = try? await asset.load(.duration) else { return }
+        let fd = await steadyFrame(t)
         let comp = AVMutableComposition(), range = CMTimeRange(start: .zero, duration: dur)
         guard let ct = comp.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid), (try? ct.insertTimeRange(range, of: t, at: .zero)) != nil else { return }
         for at in (try? await asset.loadTracks(withMediaType: .audio)) ?? [] {
@@ -738,20 +794,22 @@ func uprightCopy(_ url: URL) async {
         let rot = a == 90 ? CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: h, ty: 0) : a == 180 ? CGAffineTransform(a: -1, b: 0, c: 0, d: -1, tx: w, ty: h) : CGAffineTransform(a: 0, b: -1, c: 1, d: 0, tx: 0, ty: w)
         let m = AVMutableVideoComposition()
         m.renderSize = a == 180 ? size : CGSize(width: h, height: w)
-        m.frameDuration = fd.isValid && fd.seconds > 0 ? fd : CMTime(value: 1, timescale: 30)
+        m.frameDuration = fd
         let ins = AVMutableVideoCompositionInstruction(); ins.timeRange = range
         let li = AVMutableVideoCompositionLayerInstruction(assetTrack: ct); li.setTransform(rot, at: .zero)
         ins.layerInstructions = [li]; m.instructions = [ins]
         src = comp; vc = m
     } else {
-        vc = try? await AVMutableVideoComposition.videoComposition(withPropertiesOf: asset)
+        let m = try? await AVMutableVideoComposition.videoComposition(withPropertiesOf: asset)
+        m?.frameDuration = await steadyFrame(t)
+        vc = m
     }
     guard let vc, let ex = AVAssetExportSession(asset: src, presetName: AVAssetExportPresetHighestQuality) else { return }
     let tmp = url.deletingLastPathComponent().appendingPathComponent("upright_\(url.lastPathComponent).mp4")
     try? FileManager.default.removeItem(at: tmp)
     ex.videoComposition = vc
     do {
-        try await ex.export(to: tmp, as: .mp4)
+        try await exportShowing(ex, to: tmp, progress)
         _ = try FileManager.default.replaceItemAt(url, withItemAt: tmp)
     } catch { try? FileManager.default.removeItem(at: tmp) }
 }
