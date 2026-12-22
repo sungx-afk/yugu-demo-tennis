@@ -107,6 +107,7 @@ struct LivePlayRound: View {
     @State var paused = false
     @State var ended = false
     @State var closing = false
+    @State var shown = Shown()
     @State var holding = false
     @State var fg = false
     @State var preparing = false
@@ -147,35 +148,38 @@ struct LivePlayRound: View {
         }
         .persistentSystemOverlays(.hidden)
         .defersSystemGestures(on: .all)
-        .onAppear { Awake.hold(); runner.splitOn = lib.layers.contains(.cue); runner.callOn = lib.layers.contains(.call) }
+        .onAppear { shown.on = true; if !shown.started { shown.started = true; shown.boot = Task { await boot() } }; Awake.hold(); runner.splitOn = lib.layers.contains(.cue); runner.callOn = lib.layers.contains(.call) }
         .onChange(of: lib.layers) { _, l in runner.splitOn = l.contains(.cue); runner.callOn = l.contains(.call) }
         .onDisappear {
             Awake.release()
-            if !closing { finish(then: {}) }
-        }
-        .task {
-            fg = true
-            MadeJob.foreground()
-            runner.status = "等后台 AI 任务停下…"
-            do { try await HeavyGate.shared.acquire() } catch { letGo(); return }
-            runner.status = "正在加载模型…"
-            if closing || Task.isCancelled { await HeavyGate.shared.release(); letGo(); return }
-            holding = true
-            preparing = true
-            await runner.prepare()
-            preparing = false
-            if closing || Task.isCancelled {
-                _ = await runner.stop()
-                if holding { holding = false; await HeavyGate.shared.release() }
-                letGo()
-                return
-            }
-            runner.start()
-            endObs = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: runner.player?.currentItem, queue: .main) { _ in withAnimation { ended = true } }
+            shown.on = false
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { if !shown.on && !shown.closed { finish(then: {}) } }
         }
         .statusBarHidden()
     }
+    func boot() async {
+        fg = true
+        MadeJob.foreground()
+        runner.status = "等后台 AI 任务停下…"
+        do { try await HeavyGate.shared.acquire() } catch { letGo(); return }
+        runner.status = "正在加载模型…"
+        if closing || Task.isCancelled { await HeavyGate.shared.release(); letGo(); return }
+        holding = true
+        preparing = true
+        await runner.prepare()
+        preparing = false
+        if closing || Task.isCancelled {
+            _ = await runner.stop()
+            if holding { holding = false; await HeavyGate.shared.release() }
+            letGo()
+            return
+        }
+        runner.start()
+        endObs = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: runner.player?.currentItem, queue: .main) { _ in withAnimation { ended = true } }
+    }
     func finish(then next: @escaping () -> Void) {
+        shown.closed = true
+        shown.boot?.cancel()
         guard !closing else { return }
         closing = true
         if let endObs { NotificationCenter.default.removeObserver(endObs) }

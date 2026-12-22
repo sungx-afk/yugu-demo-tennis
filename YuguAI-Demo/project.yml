@@ -39,6 +39,6 @@ targets:
         CODE_SIGN_STYLE: Automatic
         TARGETED_DEVICE_FAMILY: "1"
         SWIFT_VERSION: "5.9"
-        MARKETING_VERSION: "1.3.3"
+        MARKETING_VERSION: "1.3.4"
         "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
-        CURRENT_PROJECT_VERSION: "7"
+        CURRENT_PROJECT_VERSION: "8"

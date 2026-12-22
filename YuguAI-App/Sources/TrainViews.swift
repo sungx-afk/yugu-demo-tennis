@@ -127,6 +127,7 @@ struct TrainingSessionView: View {
     @State var fg = false
     @State var preparing = false
     @State var begun = false
+    @State var shown = Shown()
     init() {
         let u = UserDefaults.standard
         let r = SessionRunner(source: .camera, videoURL: nil, rightHanded: u.object(forKey: "rightHanded") == nil ? true : u.bool(forKey: "rightHanded"), mph: u.bool(forKey: "mph"), tutorMode: true, demoID: "board", voiceOn: true)
@@ -166,35 +167,44 @@ struct TrainingSessionView: View {
         }
         .persistentSystemOverlays(.hidden)
         .defersSystemGestures(on: .all)
-        .onAppear { setLandscape(true); Awake.hold(); runner.camera.record = false; runner.camera.start(); runner.splitOn = lib.layers.contains(.cue); runner.callOn = lib.layers.contains(.call) }
+        .onAppear {
+            shown.on = true; setLandscape(true); Awake.hold()
+            guard !shown.started else { return }
+            shown.started = true
+            runner.camera.record = false; runner.camera.start(); runner.splitOn = lib.layers.contains(.cue); runner.callOn = lib.layers.contains(.call)
+            shown.boot = Task { await boot() }
+        }
         .onChange(of: lib.layers) { _, l in runner.splitOn = l.contains(.cue); runner.callOn = l.contains(.call) }
         .onDisappear {
             Awake.release()
-            if !ending { stop() }
-        }
-        .task {
-            fg = true
-            MadeJob.foreground()
-            runner.status = "等后台 AI 任务停下…"
-            do { try await HeavyGate.shared.acquire() } catch { letGo(); return }
-            runner.status = "正在加载模型…"
-            if ending || Task.isCancelled { await HeavyGate.shared.release(); letGo(); return }
-            holding = true
-            preparing = true
-            await runner.prepare()
-            preparing = false
-            if ending || Task.isCancelled {
-                _ = await runner.stop()
-                if holding { holding = false; await HeavyGate.shared.release() }
-                letGo()
-                return
-            }
+            shown.on = false
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { if !shown.on && !shown.closed { stop() } }
         }
         .onChange(of: runner.cueSeq) { _, _ in cueCount += 1 }
         .overlay { if let r = result { TrainingSummaryView(item: r) { setLandscape(false); dismiss() } } }
         .statusBarHidden()
     }
+    func boot() async {
+        fg = true
+        MadeJob.foreground()
+        runner.status = "等后台 AI 任务停下…"
+        do { try await HeavyGate.shared.acquire() } catch { letGo(); return }
+        runner.status = "正在加载模型…"
+        if ending || Task.isCancelled { await HeavyGate.shared.release(); letGo(); return }
+        holding = true
+        preparing = true
+        await runner.prepare()
+        preparing = false
+        if ending || Task.isCancelled {
+            _ = await runner.stop()
+            if holding { holding = false; await HeavyGate.shared.release() }
+            letGo()
+            return
+        }
+    }
     func stop() {
+        shown.closed = true
+        if !begun { shown.boot?.cancel() }
         guard !ending else { return }
         ending = true
         Task {
@@ -274,4 +284,11 @@ struct TrainingSummaryView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading).padding(12).background(RoundedRectangle(cornerRadius: 16).fill(Color(white: 0.16)))
     }
+}
+
+final class Shown {
+    var on = false
+    var started = false
+    var closed = false
+    var boot: Task<Void, Never>?
 }
