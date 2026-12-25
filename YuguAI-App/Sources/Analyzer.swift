@@ -237,6 +237,9 @@ import YuguAIKit
         reader.add(out); reader.startReading()
         let stride = Engine.stride(fps: fps)
         var i = 0
+        var lastLive = 0.0, isIdle = false, idleSteps = 0
+        let idleSkip = true
+        let poseOn = engine.wantPose
         var hitLog: [(t: Double, id: Int)] = []
         var last: [Int: (x: Double, y: Double, t: Double)] = [:]
         var smooth: [Int: (x: Double, y: Double)] = [:]
@@ -256,7 +259,16 @@ import YuguAIKit
             if fps <= 60 || i % max(1, Int((fps / 60).rounded())) == 0 { await processor.addFrame(pb, time: t) }
             guard i % stride == 0 else { continue }
             let r = await processor.step(pb, index: i, time: t)
-            if let o = r.1 { reelTrack.add(o) }
+            if let o = r.1 { reelTrack.add(o); if o.video.eventPred > 0 { lastLive = t } }
+            if idleSkip {
+                let idle = t - lastLive > 4.0
+                if idle != isIdle {
+                    isIdle = idle
+                    engine.wantPose = idle ? false : poseOn
+                    engine.flights = !idle
+                }
+                if idle { idleSteps += 1 }
+            }
             await processor.settle()
             let df = await processor.demoFrame()
             overlay.add(df, tutor: r.3, hints: r.2)
@@ -300,6 +312,7 @@ import YuguAIKit
             }
             if i % (stride * 10) == 0, duration > 0 { report(min(0.97, t / duration), "AI 正在看球、认人、数每一拍…") }
         }
+        engine.flights = true; engine.wantPose = poseOn
         if Task.isCancelled { throw Fail(errorDescription: "已取消") }
         if i == 0 { throw Fail(errorDescription: "这个视频的格式手机读不了（例如 AV1 编码），请用相机录的视频或先转成普通格式") }
         report(0.97, "整理结果…")

@@ -352,6 +352,7 @@ final class CameraSource: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     var recordCamera = true
     var splitOn = true
     var callOn = true
+    var speedOff = false
     private var hints: HintPlayer?
     private var lat: Double?
     private var processor: Processor?
@@ -386,6 +387,7 @@ final class CameraSource: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
             tutor.lead = splitLead
             processor = Processor(engine: engine, rightHanded: rightHanded, mph: mph, fps: fps, size: size, tutor: tutor, doubles: doubles, demoID: demoID)
             engine.wantPose = tutorMode
+            if speedOff { engine.flights = false }
             status = "就绪"; ready = true
         } catch { status = "模型加载失败：\(error.localizedDescription)" }
     }

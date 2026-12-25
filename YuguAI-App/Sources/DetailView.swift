@@ -4,24 +4,22 @@ import YuguAIKit
 
 struct VideoDetailView: View {
     @EnvironmentObject var lib: Library
+    @EnvironmentObject var account: Account
     let id: UUID
     @Binding var path: [VRoute]
     @Environment(\.dismiss) var dismiss
-    @State var playing: VideoItem?
-    @State var clip: URL?
+    @State var play: PlayRequest?
     @State var renaming = false
     @State var newName = ""
     @State var deleting = false
     @State var cutting: String?
-    @State var live: VideoItem?
-    @State var exporting: VideoItem?
     @State var pickMode = false
     @State var pendingMode: Int?
     var body: some View {
         ScrollView {
             if let v = lib.item(id) {
                 VStack(alignment: .leading, spacing: 22) {
-                    Button { if !v.file.isEmpty { playing = v } } label: {
+                    Button { if !v.file.isEmpty { play = PlayRequest(item: v, source: v.keptFile != nil ? .kept : .original) } } label: {
                         ZStack {
                             if v.file.isEmpty { Color.statDark } else { Thumb(file: v.file).frame(height: 210).clipped() }
                             Image(systemName: "play.fill").font(.system(size: 24)).foregroundStyle(.white).frame(width: 60, height: 60).background(Circle().fill(.black.opacity(0.45)))
@@ -64,38 +62,30 @@ struct VideoDetailView: View {
                         Label("这次训练没有录视频，只保存了训练数据。", systemImage: "video.slash").font(.system(size: 15.5)).foregroundStyle(Color.sub).appear(0.08)
                     } else {
                     section("观看", 0.08) {
-                        row("play.rectangle.fill", .blue, "录制的视频", v.analyzed && !v.players.isEmpty ? "完整原视频 · 带球速和回合进度" : "完整原视频") { playing = v }
-                        row("square.3.layers.3d", .pink, "AI 实时播放", {
-                            switch OverlayTimeline.status(v, rightHanded: lib.rightHanded) {
-                            case true?: return "已分析好，打开即播 · 球场、落点、垫 / 侧等图层随时开关"
-                            case false?: return "持拍手或双打站位改了，这次边播边分析 · 可在右上角重新分析"
-                            case nil: return "边播边分析，球场、落点、计分板、垫 / 侧等图层随时开关"
-                            }
-                        }()) { live = v }
-                        row("square.and.arrow.down.on.square", .cyan, "导出带图层的视频", "选好图层，生成一段新视频存进相册") { exporting = v }
-                        if let k = v.keptFile {
-                            row("scissors", .orange, "有效部分合集 · 带球速", "去掉捡球和空档 · \(v.rallies.count) 个回合") { clip = Library.url(k) }
+                        row("play.rectangle.fill", .blue, "录制的视频", "完整原视频") { play = PlayRequest(item: v, source: .original) }
+                        if v.keptFile != nil {
+                            row("scissors", .orange, "有效部分合集 · 带球速", "去掉捡球和空档 · \(v.rallies.count) 个回合 · 图层随时开关，可导出", lock: !account.isMember) { play = PlayRequest(item: v, source: .kept) }
                         } else if v.analyzed && !v.rallies.isEmpty {
                             row("scissors", .orange, cutting == "kept" ? "正在合成…" : "合成有效部分", "去掉捡球和空档，合成一个完整视频") { cutKept(v) }
                         }
                         if v.rallies.contains(where: { $0.file != nil }) {
-                            row("rectangle.split.2x1.fill", .purple, "回合片段 · 带球速", "每个回合单独一段 · \(v.rallies.filter { $0.file != nil }.count) 段") { path.append(.clips(v.id)) }
+                            row("rectangle.split.2x1.fill", .purple, "回合片段 · 带球速", "每个回合单独一段 · \(v.rallies.filter { $0.file != nil }.count) 段", lock: !account.isMember) { path.append(.clips(v.id)) }
                         } else if v.analyzed && !v.rallies.isEmpty {
                             row("rectangle.split.2x1.fill", .purple, cutting == "rallies" ? "正在剪辑…" : "剪成回合片段", "每个有效回合一段") { cutRallies(v) }
                         }
                     }
                     if !(v.analyzed && v.players.isEmpty) {
                         section("AI", 0.12) {
-                            MadeRow(id: v.id, kind: .reel, path: $path)
+                            MadeRow(id: v.id, kind: .reel, path: $path, locked: !account.isMember)
                             if v.doubles { row("figure.tennis", .gray, "AI 教练讲解", "目前只支持单打视频") {} .disabled(true).opacity(0.6) }
                             else {
-                                ForEach(MadeKind.coachKinds, id: \.self) { k in MadeRow(id: v.id, kind: k, path: $path) }
+                                ForEach(MadeKind.coachKinds, id: \.self) { k in MadeRow(id: v.id, kind: k, path: $path, locked: !account.isMember) }
                             }
                         }
                     }
                     section("数据", 0.16) {
                         if v.analyzed && !v.players.isEmpty {
-                            row("chart.bar.fill", Color.okGreen, "统计", "每个人的击球、正反手、发球、成功率、球速、跑动") { path.append(.stats(v.id)) }
+                            row("chart.bar.fill", Color.okGreen, "统计", "每个人的击球、正反手、发球、成功率、球速、跑动", lock: !account.isMember) { path.append(.stats(v.id)) }
                             row("checklist", .orange, "核对击球人", v.shotsChecked == true ? "已核对过 · 可以继续改" : "逐拍查看、修改击球人") { path.append(.verify(v.id)) }
                             row("person.2.fill", .teal, "每位球员", (v.doubles ? "双打" : "单打") + " · \(v.players.count) 人 · 教练报告、改名") { path.append(.tag(v.id)) }
                         } else {
@@ -115,7 +105,6 @@ struct VideoDetailView: View {
             v.overlayMeta = meta; lib.upsert(v)
         }
         .navigationTitle("视频详情").navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
@@ -125,6 +114,7 @@ struct VideoDetailView: View {
                     }
                     if let v = lib.item(id), !v.file.isEmpty {
                         ShareLink(item: Library.url(v.file)) { Label("分享原视频", systemImage: "square.and.arrow.up") }
+                        Button { Task { _ = await LayerRender.saveToPhotos(Library.url(v.file)) } } label: { Label("原视频存入相册", systemImage: "arrow.down.to.line") }
                     }
                     Button(role: .destructive) { deleting = true } label: { Label("删除视频", systemImage: "trash") }
                 } label: { Image(systemName: "ellipsis").font(.system(size: 17, weight: .semibold)) }
@@ -152,10 +142,7 @@ struct VideoDetailView: View {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { withAnimation { lib.remove(v) } }
             }
         } message: { Text("视频、片段、高光时刻和 AI 讲解都会从 App 里删除，相册里的不受影响。") }
-        .fullScreenCover(item: $playing) { v in LandscapePlayer(item: v) }
-        .fullScreenCover(item: $live) { v in LivePlayView(item: v) }
-        .sheet(item: $exporting) { v in LayerExportSheet(item: v).presentationDetents([.height(560)]) }
-        .fullScreenCover(item: Binding(get: { clip.map { IdentURL(url: $0) } }, set: { clip = $0?.url })) { u in ClipPlayer(url: u.url, item: lib.item(id), segments: (lib.item(id)?.rallies ?? []).map { ($0.start, $0.end) }) }
+        .fullScreenCover(item: $play) { r in UnifiedPlayer(req: r).environmentObject(lib).environmentObject(account) }
     }
     func baseTitle(_ v: VideoItem) -> String {
         guard v.manualTitle != true else { return v.title }
@@ -206,7 +193,7 @@ struct VideoDetailView: View {
         }
         .appear(d)
     }
-    func row(_ icon: String, _ tint: Color, _ a: String, _ b: String, _ go: @escaping () -> Void) -> some View {
+    func row(_ icon: String, _ tint: Color, _ a: String, _ b: String, lock: Bool = false, _ go: @escaping () -> Void) -> some View {
         Button(action: go) {
             HStack(spacing: 14) {
                 Image(systemName: icon).font(.system(size: 18, weight: .semibold)).foregroundStyle(tint)
@@ -216,6 +203,7 @@ struct VideoDetailView: View {
                     Text(b).font(.system(size: 15)).foregroundStyle(Color.sub).multilineTextAlignment(.leading)
                 }
                 Spacer(minLength: 0)
+                if lock { LockedValue(size: 18) }
                 Image(systemName: "chevron.right").font(.system(size: 15, weight: .semibold)).foregroundStyle(.tertiary)
             }
             .padding(12)
@@ -259,7 +247,8 @@ struct MadeRow: View {
     let kind: MadeKind
     @Binding var path: [VRoute]
     @ObservedObject var job: MadeJob
-    init(id: UUID, kind: MadeKind, path: Binding<[VRoute]>) { self.id = id; self.kind = kind; _path = path; job = MadeJob.job(kind, id) }
+    var locked = false
+    init(id: UUID, kind: MadeKind, path: Binding<[VRoute]>, locked: Bool = false) { self.id = id; self.kind = kind; _path = path; self.locked = locked; job = MadeJob.job(kind, id) }
     var body: some View {
         let v = lib.item(id)
         let file = v.flatMap { MadeJob.file(kind, $0) }
@@ -280,10 +269,13 @@ struct MadeRow: View {
             case .reel: return "AI 挑出最快的球和最长的回合，剪成一段带音乐的视频"
             }
         }()
-        Button { path.append(kind == .reel ? .reel(id) : kind == .coach ? .coach(id) : .made(id, kind)) } label: {
+        Button {
+            if locked { _ = Account.shared.unlock(kind.isCoach ? .motion : .speed); return }
+            path.append(kind == .reel ? .reel(id) : kind == .coach ? .coach(id) : .made(id, kind))
+        } label: {
             HStack(spacing: 14) {
                 ZStack {
-                    if let f = file { Thumb(file: f.lastPathComponent) } else { LinearGradient(colors: [Color.okGreen.opacity(0.55), Color.okGreen.opacity(0.15)], startPoint: .top, endPoint: .bottom) }
+                    if let f = file { Thumb(file: f.lastPathComponent).blur(radius: locked ? 8 : 0) } else { LinearGradient(colors: [Color.okGreen.opacity(0.55), Color.okGreen.opacity(0.15)], startPoint: .top, endPoint: .bottom) }
                     if job.active && file == nil {
                         Circle().trim(from: 0, to: max(0.02, job.progress)).stroke(.white, style: StrokeStyle(lineWidth: 4, lineCap: .round)).rotationEffect(.degrees(-90)).frame(width: 34, height: 34)
                             .animation(.easeOut, value: job.progress)
@@ -299,6 +291,7 @@ struct MadeRow: View {
                         .contentTransition(.numericText())
                 }
                 Spacer(minLength: 0)
+                if locked && !none { LockedValue(size: 18) }
                 Image(systemName: "chevron.right").font(.system(size: 15, weight: .semibold)).foregroundStyle(.tertiary)
             }
             .padding(12)

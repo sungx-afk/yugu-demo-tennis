@@ -20,7 +20,8 @@ private enum TS {
 
 extension VideoItem {
     func shots(of pid: Int) -> [ShotRecord] {
-        shotsShown(shots.indices.filter { $0 < shotPlayer.count && shotPlayer[$0] == pid }.map { shots[$0] }, from: unit)
+        let mine = shotsShown(shots.indices.filter { $0 < shotPlayer.count && shotPlayer[$0] == pid }.map { shots[$0] }, from: unit)
+        return Account.memberNow ? mine : mine.map { var x = $0; x.speed = nil; return x }
     }
     func report(of pid: Int) -> CoachReport { CoachReport.make(shots(of: pid)) }
     func checks(of pid: Int) -> [ShotChecks] {
@@ -70,7 +71,7 @@ struct PlayersView: View {
                                             Text(p.name).font(TS.headline).foregroundStyle(.white)
                                             if lib.isMe(p) { Text("我").font(TS.label).foregroundStyle(.black).padding(.horizontal, 6).padding(.vertical, 1).background(accent, in: Capsule()) }
                                         }
-                                        Text("\(r.shots) 拍" + (r.avgSpeed.map { " · 均速 \($0) \(showMph() ? "mph" : "km/h")" } ?? "")).font(TS.label).foregroundStyle(t3)
+                                        Text("\(r.shots) 拍" + (Account.memberNow ? (r.avgSpeed.map { " · 均速 \($0) \(showMph() ? "mph" : "km/h")" } ?? "") : "")).font(TS.label).foregroundStyle(t3)
                                         Text(r.verdict).font(TS.body).foregroundStyle(t2).lineLimit(1)
                                         if let u = p.suggest, let cand = lib.roster.first(where: { $0.id.uuidString == u }) {
                                             Text("可能是「\(cand.name)」· 点开确认").font(TS.label).foregroundStyle(accent)
@@ -91,7 +92,6 @@ struct PlayersView: View {
         }
         .background(bg).environment(\.colorScheme, .dark)
         .navigationTitle("").navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
         .sheet(item: Binding(get: { renaming.map { PlayerPick(pid: $0) } }, set: { renaming = $0?.pid })) { t in RenamePlayerSheet(id: id, pid: t.pid).presentationDetents([.medium]) }
     }
 }
@@ -99,6 +99,7 @@ struct PlayerPick: Identifiable { let pid: Int; var id: Int { pid } }
 
 struct PlayerReportView: View {
     @EnvironmentObject var lib: Library
+    @EnvironmentObject var account: Account
     let id: UUID, pid: Int
     @State private var renaming = false
     @State private var playing: Double?
@@ -135,7 +136,7 @@ struct PlayerReportView: View {
                         }.padding(14).background(cardBG, in: RoundedRectangle(cornerRadius: 12)).padding(.horizontal, 24).padding(.top, 12)
                     }
                     HStack(alignment: .firstTextBaseline) {
-                        hero("\(r.shots)", "", "击球"); hero(inPct.map { "\($0)" } ?? "–", "%", "进界率"); hero(r.avgSpeed.map { "\($0)" } ?? "–", showMph() ? "mph" : "km/h", "平均球速")
+                        hero("\(r.shots)", "", "击球"); hero(inPct.map { "\($0)" } ?? "–", "%", "进界率"); hero(account.isMember ? (r.avgSpeed.map { "\($0)" } ?? "–") : "–", account.isMember ? (showMph() ? "mph" : "km/h") : "会员可见", "平均球速")
                     }.padding(.horizontal, 24).padding(.top, 20)
                     rule
                     VStack(alignment: .leading, spacing: 8) {
@@ -164,14 +165,24 @@ struct PlayerReportView: View {
                                 Text("\(st.count) 拍").font(TS.label).foregroundStyle(t3).frame(width: 46, alignment: .leading)
                                 GeometryReader { g in ZStack(alignment: .leading) { Capsule().fill(hairline); Capsule().fill(accent).frame(width: g.size.width * CGFloat(st.pct ?? 0) / 100) } }.frame(height: 6)
                                 Text(st.pct.map { "\($0)%" } ?? "–").font(TS.numS).frame(width: 52, alignment: .trailing)
-                                Text(st.speed.map { "\($0)" } ?? "").font(TS.label).foregroundStyle(t3).frame(width: 30, alignment: .trailing)
+                                Text(account.isMember ? (st.speed.map { "\($0)" } ?? "") : "").font(TS.label).foregroundStyle(t3).frame(width: 30, alignment: .trailing)
                             }
                         }
-                        Text("右列：平均球速 \(showMph() ? "mph" : "km/h")").font(.system(size: 13)).foregroundStyle(t3)
+                        Text(account.isMember ? "右列：平均球速 \(showMph() ? "mph" : "km/h")" : "球速：开通会员可见").font(.system(size: 13)).foregroundStyle(t3)
                     }.padding(.horizontal, 24)
                     rule
                     let ck = s.checks(of: pid)
-                    if !ck.isEmpty {
+                    if !ck.isEmpty && !account.isMember {
+                        Button { _ = account.unlock(.motion) } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: "lock.fill").foregroundStyle(accent)
+                                VStack(alignment: .leading, spacing: 3) { Text("动作统计 · AI 动作分析").font(TS.headline).foregroundStyle(.white); Text("垫步、侧身、击球点等逐拍分析，开通会员可见").font(TS.body).foregroundStyle(t2) }
+                                Spacer()
+                                Image(systemName: "chevron.right").foregroundStyle(t3)
+                            }.padding(16).background(cardBG, in: RoundedRectangle(cornerRadius: 12))
+                        }.buttonStyle(.plain).padding(.horizontal, 24)
+                        rule
+                    } else if !ck.isEmpty {
                         VStack(alignment: .leading, spacing: 14) {
                             Text("动作统计").font(TS.label).foregroundStyle(t3)
                             checkRow("垫步", ck.compactMap(\.split))
@@ -217,7 +228,6 @@ struct PlayerReportView: View {
             }
             .ignoresSafeArea(edges: .top)
             .background(bg).environment(\.colorScheme, .dark)
-            .toolbar(.hidden, for: .tabBar)
             .sheet(isPresented: $renaming) { RenamePlayerSheet(id: id, pid: pid).presentationDetents([.medium]) }
             .sheet(item: Binding(get: { playing.map { ShotPick(t: $0) } }, set: { playing = $0?.t })) { c in
                 if let v = video { ShotPlayer(path: v, time: c.t) }
@@ -259,7 +269,7 @@ struct PlayerReportView: View {
                             VStack(alignment: .leading, spacing: 8) {
                                 ShotThumb(path: v, time: t, box: shot?.hitBox).frame(height: 120).clipShape(RoundedRectangle(cornerRadius: 12))
                                     .overlay(alignment: .bottomLeading) { Image(systemName: "play.circle.fill").font(.system(size: 28)).foregroundStyle(.white, .black.opacity(0.75)).padding(8) }
-                                Text([CoachReport.names[shot?.category ?? ""], shot?.speed.map { "\($0) \(showMph() ? "mph" : "km/h")" }, shot?.bounceIn == true ? "界内" : shot?.bounceIn == false ? "出界" : nil].compactMap { $0 }.joined(separator: " · "))
+                                Text([CoachReport.names[shot?.category ?? ""], Account.memberNow ? shot?.speed.map { "\($0) \(showMph() ? "mph" : "km/h")" } : nil, shot?.bounceIn == true ? "界内" : shot?.bounceIn == false ? "出界" : nil].compactMap { $0 }.joined(separator: " · "))
                                     .font(.system(size: 13)).foregroundStyle(t2)
                             }
                         }.buttonStyle(.plain).frame(maxWidth: .infinity)

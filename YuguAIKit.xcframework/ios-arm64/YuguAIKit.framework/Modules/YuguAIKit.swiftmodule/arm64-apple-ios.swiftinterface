@@ -313,6 +313,10 @@ final public class Engine {
   final public var ballDropped: Swift::Int {
     get
   }
+  final public var flights: Swift::Bool {
+    get
+    set
+  }
   final public var ballSync: Swift::Bool {
     get
     set

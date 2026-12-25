@@ -100,12 +100,12 @@ struct GestureSurface: UIViewRepresentable {
         onToggle?(); showControls()
     }
     func doubleTap(_ x: CGFloat) {
-        if x < 0.33 { jump(-10) } else if x > 0.67 { jump(10) } else { toggle(); flashText(isPlaying ? "▶" : "❚❚") }
+        if x < 0.33 { jump(-10) } else if x > 0.67 { jump(10) } else { toggle(); flashText(isPlaying ? "播放" : "暂停") }
     }
     func jump(_ s: Double) {
         let t = max(0, min(max(dur - 0.1, 0), now + s))
         player.seek(to: CMTime(seconds: t, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
-        flashText(s < 0 ? "◀◀ \(Int(-s)) 秒" : "▶▶ \(Int(s)) 秒")
+        flashText(s < 0 ? "后退 \(Int(-s)) 秒" : "前进 \(Int(s)) 秒")
     }
     func seek(_ t: Double) { player.seek(to: CMTime(seconds: max(0, min(dur, t)), preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) }
     func flashText(_ s: String) {
@@ -165,14 +165,14 @@ struct PlaybackHUD: View {
                     .font(.system(size: 20, weight: .bold).monospacedDigit())
                     .padding(.horizontal, 16).padding(.vertical, 8).glass(20, dark: true)
                     let d = t - c.seekFrom
-                    Text(c.cancelArmed ? "松手取消" : ((d >= 0 ? "▶▶ +" : "◀◀ -") + "\(Int(abs(d).rounded())) 秒" + (label(t).map { " · " + $0 } ?? "")))
+                    Text(c.cancelArmed ? "松手取消" : ((d >= 0 ? "前进 " : "后退 ") + "\(Int(abs(d).rounded())) 秒" + (label(t).map { " · " + $0 } ?? "")))
                         .font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
                         .padding(.horizontal, 12).padding(.vertical, 5).glass(16, dark: true)
                 }
                 .transition(.opacity)
             }
             if c.fast {
-                VStack { Text("▶▶ 2× 倍速播放中").font(.system(size: 16, weight: .bold)).foregroundStyle(Color.lime).padding(.horizontal, 16).padding(.vertical, 8).glass(20, dark: true); Spacer() }
+                VStack { Text("长按 2× 倍速播放中").font(.system(size: 16, weight: .bold)).foregroundStyle(Color.lime).padding(.horizontal, 16).padding(.vertical, 8).glass(20, dark: true); Spacer() }
                     .padding(.top, 14)
             }
             if let f = c.flash, c.seekTarget == nil {
@@ -237,70 +237,3 @@ func shotOnScreen(_ shots: [ShotRecord], at t: Double) -> ShotRecord? {
     shots.last { $0.speed != nil && ($0.bounceTime ?? $0.time) + 0.35 <= t && t - (($0.bounceTime ?? $0.time) + 0.35) < 2.0 }
 }
 
-struct ClipPlayer: View {
-    let url: URL
-    let item: VideoItem?
-    let segments: [(Double, Double)]
-    @Environment(\.dismiss) var dismiss
-    @State var player: AVPlayer
-    @StateObject var c: PlaybackControl
-    @State var now = 0.0
-    @State var saved: String?
-    let timer = Timer.publish(every: 0.1, on: .main, in: .common).autoconnect()
-    init(url: URL, item: VideoItem?, segments: [(Double, Double)]) {
-        self.url = url; self.item = item; self.segments = segments
-        let p = AVPlayer(url: url)
-        _player = State(initialValue: p)
-        _c = StateObject(wrappedValue: PlaybackControl(player: p, duration: 0))
-    }
-    func source(_ t: Double) -> Double? {
-        var acc = 0.0
-        let total = item?.duration ?? .infinity
-        for s in segments {
-            let a = max(0, s.0), b = min(s.1, total - 0.05)
-            guard b > a + 0.3 else { continue }
-            if t <= acc + (b - a) { return a + (t - acc) }
-            acc += b - a
-        }
-        return nil
-    }
-    var current: ShotRecord? {
-        guard let item, let s = source(now) else { return nil }
-        return shotOnScreen(item.shots, at: s)
-    }
-    var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
-            PlayerLayerView(player: player).ignoresSafeArea()
-            GestureSurface(onTap: { c.tap() }, onDoubleTap: { c.doubleTap($0) }, onDrag: { c.drag($0) }, onHold: { c.hold($0) }).ignoresSafeArea()
-            PlaybackHUD(c: c)
-            VStack {
-                HStack(spacing: 10) {
-                    if c.controls {
-                        Button { player.pause(); setLandscape(false); dismiss() } label: {
-                            Image(systemName: "chevron.left").font(.system(size: 17, weight: .bold)).foregroundStyle(.white).frame(width: 40, height: 40).glass(20, dark: true)
-                        }
-                    }
-                    Spacer()
-                }
-                Spacer()
-                HStack { Spacer(); if let s = current, let item { SpeedCard(shot: s, unit: item.unit).transition(.opacity) } }
-                if c.controls {
-                    ThinBar(c: c, now: now) {
-                        Menu {
-                            Button { Task { saved = await LayerRender.saveToPhotos(url) ? "已保存到相册" : "保存失败" } } label: { Label(saved ?? "保存到相册", systemImage: "arrow.down.to.line") }
-                            ShareLink(item: url) { Label("分享", systemImage: "square.and.arrow.up") }
-                        } label: { Image(systemName: "ellipsis").font(.system(size: 16, weight: .bold)).foregroundStyle(.white).frame(width: 30, height: 26) }
-                    }
-                    .transition(.opacity)
-                }
-            }
-            .padding(.horizontal, 16).padding(.vertical, 10)
-        }
-        .onAppear { preferLandscape(); DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { preferLandscape() }; player.play(); c.scheduleHide() }
-        .onDisappear { player.pause() }
-        .onReceive(timer) { _ in now = c.now }
-        .persistentSystemOverlays(.hidden)
-        .statusBarHidden()
-    }
-}

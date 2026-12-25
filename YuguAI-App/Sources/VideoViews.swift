@@ -23,16 +23,16 @@ enum VRoute: Hashable { case detail(UUID), reanalyze(UUID), tag(UUID), clips(UUI
 
 struct VideosTab: View {
     @EnvironmentObject var lib: Library
+    @EnvironmentObject var account: Account
     @State var seg = 0
     @State var adding = false
     @State var path: [VRoute] = []
-    @State var playing: VideoItem?
     @State var confirmDelete: VideoItem?
     var body: some View {
         NavigationStack(path: $path) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    Picker("", selection: $seg) { Text("我的").tag(0); Text("社区").tag(1) }.pickerStyle(.segmented)
+                    Picker("", selection: $seg) { Text("本地").tag(0); Text("社区").tag(1) }.pickerStyle(.segmented)
                     if seg == 1 {
                         VStack(spacing: 10) {
                             Image(systemName: "person.3").font(.system(size: 34)).foregroundStyle(Color.sub)
@@ -76,7 +76,6 @@ struct VideosTab: View {
                 case .verify(let id): VerifyView(id: id)
                 }
             }
-            .fullScreenCover(item: $playing) { v in LandscapePlayer(item: v) }
             .confirmationDialog("删除这个视频？", isPresented: Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } }), titleVisibility: .visible, presenting: confirmDelete) { v in
                 Button("删除", role: .destructive) { withAnimation { lib.remove(v) } }
             } message: { _ in Text("视频、片段、高光时刻和 AI 讲解都会从 App 里删除，相册里的不受影响。") }
@@ -100,7 +99,7 @@ struct VideosTab: View {
                     if v.analyzed {
                         HStack(spacing: 8) {
                             NavigationLink(value: VRoute.clips(v.id)) { pill("rectangle.split.2x1", "片段") }
-                            NavigationLink(value: VRoute.stats(v.id)) { pill("chart.bar.fill", "统计") }
+                            NavigationLink(value: VRoute.stats(v.id)) { pill(account.isMember ? "chart.bar.fill" : "lock.fill", "统计") }
                         }
                     }
                 }
@@ -373,7 +372,6 @@ struct UploadOptionsView: View {
             let r = CGRect(origin: .zero, size: n).applying(tf)
             portrait = abs(r.height) > abs(r.width)
         }
-        .toolbar(.hidden, for: .tabBar)
         .confirmationDialog("重新分析会重新识别每一拍", isPresented: $confirmReset, titleVisibility: .visible) {
             Button("继续重新分析", role: .destructive) { go() }
             Button("取消", role: .cancel) {}
@@ -399,11 +397,20 @@ struct UploadOptionsView: View {
 
 struct StatsView: View {
     @EnvironmentObject var lib: Library
+    @EnvironmentObject var account: Account
     let id: UUID
     @State var sel = 0
     var body: some View {
         ScrollView {
             if let v = lib.item(id) {
+                statsBody(v).memberLocked(.stats, !account.isMember)
+            }
+        }
+        .contentMargins(.bottom, 100, for: .scrollContent)
+        .background(Color.group)
+        .navigationTitle(lib.item(id)?.title ?? "统计").navigationBarTitleDisplayMode(.inline)
+    }
+    @ViewBuilder func statsBody(_ v: VideoItem) -> some View {
                 VStack(alignment: .leading, spacing: 14) {
                     if v.players.count > 1 {
                         Picker("", selection: $sel) { ForEach(v.players.indices, id: \.self) { k in Text(v.players[k].name).tag(k) } }.pickerStyle(.segmented)
@@ -437,12 +444,6 @@ struct StatsView: View {
                     }
                 }
                 .padding(16)
-            }
-        }
-        .contentMargins(.bottom, 100, for: .scrollContent)
-        .background(Color.group)
-        .navigationTitle(lib.item(id)?.title ?? "统计").navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
     }
     func tile(_ a: String, _ v: String, _ u: String, dark: Bool) -> some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -494,20 +495,20 @@ struct StatsView: View {
 
 struct ClipsView: View {
     @EnvironmentObject var lib: Library
+    @EnvironmentObject var account: Account
     let id: UUID
-    @State var playing: URL?
-    @State var segs: [(Double, Double)] = []
+    @State var play: PlayRequest?
     var body: some View {
         ScrollView {
             if let v = lib.item(id) {
                 VStack(alignment: .leading, spacing: 12) {
                     if let k = v.keptFile {
-                        Button { playing = Library.url(k); segs = v.rallies.map { ($0.start, $0.end) } } label: { row("有效部分合集", "\(v.rallies.count) 个回合", k) }.buttonStyle(.plain)
+                        Button { play = PlayRequest(item: v, source: .kept) } label: { row("有效部分合集", "\(v.rallies.count) 个回合", k) }.buttonStyle(.plain)
                             .contextMenu { clipMenu(Library.url(k)) }
                     }
                     ForEach(Array(v.rallies.enumerated()), id: \.element.id) { k, r in
                         if let f = r.file {
-                            Button { playing = Library.url(f); segs = [(r.start, r.end)] } label: { row("回合 \(k + 1)", "\(r.shots) 拍 · \(timeText(r.end - r.start))", f) }.buttonStyle(.plain).appear(Double(k) * 0.05)
+                            Button { play = PlayRequest(item: v, source: .rally(r.id)) } label: { row("回合 \(k + 1)", "\(r.shots) 拍 · \(timeText(r.end - r.start))", f) }.buttonStyle(.plain).appear(Double(k) * 0.05)
                                 .contextMenu { clipMenu(Library.url(f)) }
                         }
                     }
@@ -519,10 +520,7 @@ struct ClipsView: View {
         .contentMargins(.bottom, 100, for: .scrollContent)
         .background(Color.group)
         .navigationTitle("片段").navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
-        .fullScreenCover(item: Binding(get: { playing.map { IdentURL(url: $0) } }, set: { playing = $0?.url })) { u in
-            ClipPlayer(url: u.url, item: lib.item(id), segments: segs)
-        }
+        .fullScreenCover(item: $play) { r in UnifiedPlayer(req: r).environmentObject(lib).environmentObject(account) }
     }
     @ViewBuilder func clipMenu(_ u: URL) -> some View {
         Button { Task { _ = await LayerRender.saveToPhotos(u) } } label: { Label("保存到相册", systemImage: "arrow.down.to.line") }
@@ -547,100 +545,6 @@ struct AVPlayerViewControllerRep: UIViewControllerRepresentable {
     func updateUIViewController(_ c: AVPlayerViewController, context: Context) {}
     static func dismantleUIViewController(_ c: AVPlayerViewController, coordinator: ()) { c.player?.pause(); c.player = nil }
 }
-
-struct LandscapePlayer: View {
-    let item: VideoItem
-    @Environment(\.dismiss) var dismiss
-    @State var player: AVPlayer
-    @StateObject var c: PlaybackControl
-    @State var now = 0.0
-    @State var exporting: Double?
-    @State var exportMsg: String?
-    @State var exported: URL?
-    let timer = Timer.publish(every: 0.1, on: .main, in: .common).autoconnect()
-    init(item: VideoItem) {
-        self.item = item
-        let p = AVPlayer(url: Library.url(item.file))
-        _player = State(initialValue: p)
-        _c = StateObject(wrappedValue: PlaybackControl(player: p, duration: item.duration))
-    }
-    var current: ShotRecord? { shotOnScreen(item.shots, at: now) }
-    var rallyIndex: Int? { item.rallies.firstIndex { now >= $0.start && now <= $0.end } }
-    var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
-            PlayerLayerView(player: player).ignoresSafeArea()
-            GestureSurface(onTap: { c.tap() }, onDoubleTap: { c.doubleTap($0) }, onDrag: { c.drag($0) }, onHold: { c.hold($0) }).ignoresSafeArea()
-            PlaybackHUD(c: c) { t in item.rallies.firstIndex { t >= $0.start && t <= $0.end }.map { "回合 \($0 + 1)" } }
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    if c.controls {
-                        Button { player.pause(); setLandscape(false); dismiss() } label: { Image(systemName: "chevron.left").font(.system(size: 17, weight: .bold)).foregroundStyle(.white).frame(width: 40, height: 40).glass(20, dark: true) }
-                            .transition(.opacity)
-                    }
-                    Spacer()
-                    if let p = exporting {
-                        Text("导出中 \(Int(p * 100))%").font(.system(size: 14.5, weight: .semibold)).foregroundStyle(.white).padding(.horizontal, 12).padding(.vertical, 8).glass(18, dark: true)
-                    }
-                }
-                Spacer()
-                HStack { Spacer(); if let s = current { SpeedCard(shot: s, unit: item.unit).transition(.opacity) } }
-                if let m = exportMsg {
-                    HStack(spacing: 10) {
-                        Text(m).font(.system(size: 16, weight: .semibold)).foregroundStyle(.white)
-                        if let u = exported, FileManager.default.fileExists(atPath: u.path) {
-                            ShareLink(item: u) { Label("分享", systemImage: "square.and.arrow.up").font(.system(size: 15.5, weight: .semibold)).foregroundStyle(Color.ink).padding(.horizontal, 12).padding(.vertical, 6).background(Capsule().fill(Color.lime)) }
-                        }
-                    }
-                    .padding(.horizontal, 16).padding(.vertical, 10).glass(20, dark: true)
-                }
-                if c.controls {
-                    ThinBar(c: c, now: now, marks: item.rallies.map { ($0.start, $0.end) }) { menu }
-                        .transition(.opacity)
-                }
-            }
-            .padding(.horizontal, 16).padding(.vertical, 10)
-        }
-        .onAppear { preferLandscape(); DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { preferLandscape() }; player.play(); c.scheduleHide() }
-        .onDisappear { player.pause() }
-        .onReceive(timer) { _ in now = c.now }
-        .persistentSystemOverlays(.hidden)
-        .statusBarHidden()
-    }
-    var menu: some View {
-        Menu {
-            if !item.rallies.isEmpty {
-                Section(rallyIndex.map { "回合 \($0 + 1) / \(item.rallies.count)" } ?? "\(item.rallies.count) 个回合") {
-                    Button { jump(-1) } label: { Label("上一个回合", systemImage: "backward.fill") }
-                    Button { jump(1) } label: { Label("下一个回合", systemImage: "forward.fill") }
-                }
-            }
-            if item.analyzed {
-                Button { export() } label: { Label("导出带球速视频", systemImage: "square.and.arrow.down") }.disabled(exporting != nil)
-            }
-        } label: { Image(systemName: "ellipsis").font(.system(size: 16, weight: .bold)).foregroundStyle(.white).frame(width: 30, height: 26) }
-    }
-    func export() {
-        exporting = 0; exportMsg = nil
-        Task {
-            do {
-                _ = try await SpeedExport.run(item) { p in Task { @MainActor in if exporting != nil { exporting = p } } }
-                exportMsg = "已保存到相册"; exported = Library.url("\(item.id.uuidString)_speed.mp4")
-            } catch { exportMsg = error.localizedDescription }
-            exporting = nil
-            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { exportMsg = nil }
-        }
-    }
-    func jump(_ dir: Int) {
-        guard !item.rallies.isEmpty else { return }
-        let k: Int
-        if let cur = rallyIndex { k = max(0, min(item.rallies.count - 1, cur + dir)) }
-        else { k = dir > 0 ? (item.rallies.firstIndex { $0.start > now } ?? item.rallies.count - 1) : (item.rallies.lastIndex { $0.end < now } ?? 0) }
-        c.seek(item.rallies[k].start)
-        c.showControls()
-    }
-}
-
 
 struct RingFill: View {
     let target: Double
@@ -669,34 +573,6 @@ struct CountUp: View {
             .onChange(of: text) { _, t in withAnimation { shown = t } }
     }
 }
-
-struct FullPlayer: View {
-    let url: URL
-    @Environment(\.dismiss) var dismiss
-    @State var saved: String?
-    var body: some View {
-        ZStack(alignment: .top) {
-            Color.black.ignoresSafeArea()
-            AVPlayerViewControllerRep(url: url).ignoresSafeArea()
-            HStack(spacing: 10) {
-                Button { setLandscape(false); dismiss() } label: {
-                    Image(systemName: "xmark").font(.system(size: 17, weight: .bold)).foregroundStyle(.white).frame(width: 44, height: 44).glass(22, dark: true)
-                }
-                Spacer()
-                ShareLink(item: url) {
-                    Image(systemName: "square.and.arrow.up").font(.system(size: 17, weight: .bold)).foregroundStyle(.white).frame(width: 44, height: 44).glass(22, dark: true)
-                }
-                Button { Task { saved = await LayerRender.saveToPhotos(url) ? "已保存到相册" : "保存失败" } } label: {
-                    HStack(spacing: 6) { Image(systemName: saved == "已保存到相册" ? "checkmark" : "arrow.down.to.line"); Text(saved ?? "保存到相册") }
-                        .font(.system(size: 15.5, weight: .semibold)).foregroundStyle(.white).padding(.horizontal, 14).frame(height: 44).glass(22, dark: true)
-                }
-            }
-            .padding(.horizontal, 16).padding(.top, 8)
-        }
-        .onAppear { preferLandscape(); DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { preferLandscape() } }
-    }
-}
-
 
 func cropBars(_ url: URL, progress: @escaping @MainActor (Double) -> Void = { _ in }) async {
     let asset = AVURLAsset(url: url)

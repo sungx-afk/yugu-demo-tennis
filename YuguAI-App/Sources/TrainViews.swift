@@ -23,9 +23,118 @@ struct LoopVideo: UIViewRepresentable {
 
 struct TrainTab: View {
     @EnvironmentObject var lib: Library
+    @State var sample = false
+    @State var soon = false
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    NavigationLink { BaselineTrainingView() } label: { baselineCard }.buttonStyle(.plain).appear(0)
+                    Button { soon = true } label: { tossCard }.buttonStyle(.plain).appear(0.05)
+                    Button { sample = true } label: { sampleCard }.buttonStyle(.plain).appear(0.1)
+                }
+                .padding(16)
+            }
+            .contentMargins(.bottom, 100, for: .scrollContent)
+            .background(Color.group)
+            .navigationTitle("训练")
+            .fullScreenCover(isPresented: $sample) { SampleVideoPlayer() }
+            .alert("发球抛球训练即将上线", isPresented: $soon) { Button("好") {} } message: { Text("AI 会看你每次抛球的高度和位置，帮你练出稳定的抛球。") }
+        }
+    }
+    var baselineCard: some View {
+        ZStack(alignment: .bottomLeading) {
+            LoopVideo(name: "hero_loop").frame(height: 230).clipped()
+            LinearGradient(colors: [.clear, .black.opacity(0.75)], startPoint: .center, endPoint: .bottom)
+            HStack(alignment: .bottom) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("底线训练").font(.system(size: 28, weight: .heavy))
+                    Text("训练垫步、早侧身拉拍").font(.system(size: 16, weight: .medium)).opacity(0.85)
+                }
+                Spacer()
+                Image(systemName: "chevron.right").font(.system(size: 17, weight: .bold)).foregroundStyle(Color.ink).frame(width: 40, height: 40).background(Circle().fill(Color.lime))
+            }
+            .foregroundStyle(.white).padding(18)
+        }
+        .frame(height: 230)
+        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+    }
+    var tossCard: some View {
+        HStack(spacing: 14) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.field)
+                VStack(spacing: 2) {
+                    Image(systemName: "arrow.up").font(.system(size: 15, weight: .bold))
+                    Image(systemName: "tennisball.fill").font(.system(size: 22))
+                }
+                .foregroundStyle(Color.sub)
+            }
+            .frame(width: 64, height: 64)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    Text("发球抛球训练").font(.system(size: 18, weight: .bold)).foregroundStyle(.secondary)
+                    Text("即将上线").font(.system(size: 12, weight: .bold)).foregroundStyle(Color.sub).padding(.horizontal, 7).padding(.vertical, 3).background(Capsule().fill(Color.field))
+                }
+                Text("训练抛球稳定性").font(.system(size: 15)).foregroundStyle(.tertiary)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.card))
+    }
+    var sampleCard: some View {
+        HStack(spacing: 14) {
+            ZStack {
+                if let u = SampleVideoPlayer.url { BundleThumb(url: u) } else { Color.statDark }
+                Image(systemName: "play.fill").font(.system(size: 16, weight: .bold)).foregroundStyle(.white).frame(width: 34, height: 34).background(Circle().fill(.black.opacity(0.45)))
+            }
+            .frame(width: 64, height: 96).clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            VStack(alignment: .leading, spacing: 4) {
+                Text("正手击球 AI 分析").font(.system(size: 18, weight: .bold)).foregroundStyle(.primary)
+                Text("视频样例 · 慢动作讲解垫步、侧身、击球点").font(.system(size: 15)).foregroundStyle(Color.sub).multilineTextAlignment(.leading)
+            }
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.right").font(.system(size: 15, weight: .semibold)).foregroundStyle(.tertiary)
+        }
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.card))
+    }
+}
+
+struct BundleThumb: View {
+    let url: URL
+    @State var img: UIImage?
+    var body: some View {
+        Color(white: 0.15)
+            .overlay { if let img { Image(uiImage: img).resizable().scaledToFill() } }
+            .clipped()
+            .task {
+                let g = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+                g.appliesPreferredTrackTransform = true; g.maximumSize = CGSize(width: 400, height: 400)
+                if let cg = try? await g.image(at: CMTime(seconds: 6, preferredTimescale: 600)).image { img = UIImage(cgImage: cg) }
+            }
+    }
+}
+
+struct SampleVideoPlayer: View {
+    static var url: URL? { Bundle.main.url(forResource: "sample_forehand", withExtension: "mp4") }
+    @Environment(\.dismiss) var dismiss
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Color.black.ignoresSafeArea()
+            if let u = Self.url { AVPlayerViewControllerRep(url: u).ignoresSafeArea() }
+            Button { dismiss() } label: {
+                Image(systemName: "xmark").font(.system(size: 17, weight: .bold)).foregroundStyle(.white).frame(width: 44, height: 44).glass(22, dark: true)
+            }
+            .padding(.leading, 16).padding(.top, 8)
+        }
+    }
+}
+
+struct BaselineTrainingView: View {
+    @EnvironmentObject var lib: Library
     @State var training = false
     @State var tutorial = false
-    @State var menu = false
     var body: some View {
         GeometryReader { g in
         ScrollView {
@@ -35,32 +144,29 @@ struct TrainTab: View {
                     LinearGradient(colors: [.black.opacity(0.35), .clear, .black.opacity(0.6), .black], startPoint: .top, endPoint: .bottom)
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
-                            HStack(spacing: 6) { Circle().fill(Color.lime).frame(width: 9, height: 9); Text("YuguAI 步伐教练").font(.system(size: 15.5, weight: .semibold)) }
-                                .padding(.horizontal, 12).padding(.vertical, 7).glass(15, dark: true)
                             Spacer()
                             Button { tutorial = true } label: {
                                 HStack(spacing: 6) { Image(systemName: "play.fill").foregroundStyle(Color.ink).padding(5).background(Circle().fill(Color.lime)); Text("看教程").font(.system(size: 15.5, weight: .semibold)) }
                                     .padding(.horizontal, 10).padding(.vertical, 6).glass(18, dark: true)
                             }
                         }
-                        .padding(.top, 60)
+                        .padding(.top, g.safeAreaInsets.top + 50)
                         Spacer()
-                        Text("步伐训练").font(.system(size: 36, weight: .heavy))
-                        Text("AI 看对手击球，耳机里实时提示你的步伐").font(.system(size: 16.5, weight: .medium)).opacity(0.8)
+                        Text("底线训练").font(.system(size: 36, weight: .heavy))
+                        Text("AI 看对手击球，手机语音提示垫步和侧身").font(.system(size: 16.5, weight: .medium)).opacity(0.85)
                         HStack(spacing: 8) {
                             cue("垫", "对手击球瞬间", true)
-                            cue("侧", "来球前提前侧身", false)
+                            cue("侧", "侧身越早，水平越高", false)
                         }
                     }
                     .foregroundStyle(.white).padding(.horizontal, 20).padding(.bottom, 14)
                 }
-                .frame(minHeight: 400, maxHeight: .infinity)
+                .frame(minHeight: 420, maxHeight: .infinity)
                 VStack(alignment: .leading, spacing: 12) {
                     Text("开始前").font(.system(size: 15.5, weight: .semibold)).foregroundStyle(.white.opacity(0.55))
-                    HStack(alignment: .top) {
-                        prep("camera.on.rectangle", "三脚架", "底线后方\n1.2–1.5 米")
-                        prep("rectangle", "横屏", "看到整片球场")
-                        prep("earbuds", "蓝牙耳机", "听语音提示")
+                    HStack(alignment: .top, spacing: 12) {
+                        prep(AnyView(SelfieStickIcon()), "自拍杆", "底线中间后方\n1.5 米")
+                        prep(AnyView(LandscapePhoneIcon()), "横屏", "看到整片场地")
                     }
                 }
                 .padding(16).background(RoundedRectangle(cornerRadius: 22).fill(Color(white: 0.11))).padding(.horizontal, 16)
@@ -71,7 +177,7 @@ struct TrainTab: View {
                     Toggle("", isOn: $lib.recordTraining).labelsHidden().tint(Color.okGreen)
                 }
                 .padding(.horizontal, 16).padding(.vertical, 12).background(RoundedRectangle(cornerRadius: 18).fill(Color(white: 0.11))).padding(.horizontal, 16)
-                Button { menu = true } label: {
+                Button { training = true } label: {
                     HStack(spacing: 10) { Image(systemName: "play.fill"); Text("开始训练").font(.system(size: 18, weight: .bold)) }
                         .foregroundStyle(Color.ink).frame(maxWidth: .infinity).frame(height: 58)
                         .background(Capsule().fill(Color.lime)).shadow(color: Color.lime.opacity(0.45), radius: 16, y: 8)
@@ -84,14 +190,9 @@ struct TrainTab: View {
         }
         .background(Color.black)
         .scrollIndicators(.hidden)
-        .sheet(isPresented: $menu) {
-            AddVideoSheet(live: { menu = false; DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { training = true } }) { id in
-                menu = false
-                lib.tab = 1
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { lib.openVideo = id }
-            }
-            .presentationDetents([.height(560)])
-        }
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .toolbarColorScheme(.dark, for: .navigationBar)
+        .navigationBarTitleDisplayMode(.inline)
         .fullScreenCover(isPresented: $training) { TrainingSessionView() }
         .fullScreenCover(isPresented: $tutorial) { IntroView { tutorial = false } }
     }
@@ -102,10 +203,9 @@ struct TrainTab: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading).padding(12).glass(16, dark: true)
     }
-    func prep(_ icon: String, _ a: String, _ d: String) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            Image(systemName: icon).font(.system(size: 17, weight: .semibold)).foregroundStyle(Color.lime)
-                .frame(width: 34, height: 34).background(Circle().fill(Color(white: 0.18)))
+    func prep(_ icon: AnyView, _ a: String, _ d: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            icon.frame(width: 22, height: 22).frame(width: 40, height: 40).background(Circle().fill(Color(white: 0.18)))
             VStack(alignment: .leading, spacing: 2) {
                 Text(a).font(.system(size: 16, weight: .semibold)).foregroundStyle(.white)
                 Text(d).font(.system(size: 13)).foregroundStyle(.white.opacity(0.6))
@@ -132,6 +232,7 @@ struct TrainingSessionView: View {
         let u = UserDefaults.standard
         let r = SessionRunner(source: .camera, videoURL: nil, rightHanded: u.object(forKey: "rightHanded") == nil ? true : u.bool(forKey: "rightHanded"), mph: u.bool(forKey: "mph"), tutorMode: true, demoID: "board", voiceOn: true)
         r.recordCamera = u.object(forKey: "recordTraining") == nil ? true : u.bool(forKey: "recordTraining")
+        r.speedOff = true
         _runner = StateObject(wrappedValue: r)
     }
     var body: some View {
@@ -139,7 +240,7 @@ struct TrainingSessionView: View {
             Color.black.ignoresSafeArea()
             CameraPreview(session: runner.camera.session).ignoresSafeArea()
             if begun {
-            LayerCanvas(runner: runner, layers: lib.layers).ignoresSafeArea()
+            LayerCanvas(runner: runner, layers: lib.layers.subtracting([.speed, .score])).ignoresSafeArea()
             VideoChrome(tl: {
                 ChromeButton(icon: "xmark") { stop() }
             }, bl: {
@@ -229,7 +330,7 @@ struct TrainingSessionView: View {
             }
             var v = VideoItem(title: autoTitle(Date(), "步伐训练"), file: name)
             v.duration = s?.duration ?? 0
-            v.shots = s?.shots ?? []
+            v.shots = (s?.shots ?? []).map { var x = $0; x.speed = nil; return x }
             v.liveSummary = s?.summary
             v.cues = cueCount
             v.unit = lib.mph ? "mph" : "km/h"
@@ -262,11 +363,7 @@ struct TrainingSummaryView: View {
                     box("反手", "\(item.liveSummary?.backhand.count ?? 0)")
                     box("发球", "\(item.liveSummary?.serve.count ?? 0)")
                 }
-                HStack(spacing: 10) {
-                    box("正手最高球速", item.liveSummary?.forehand.topSpeed.map(String.init) ?? "—")
-                    box("反手最高球速", item.liveSummary?.backhand.topSpeed.map(String.init) ?? "—")
-                }
-                Text(!item.file.isEmpty ? "视频已保存到相册和“视频”列表。" : item.title.isEmpty ? "这次没有录视频，也没有检测到击球，没有保存。" : "这次没有录视频，训练数据已保存到“视频”列表。").font(.system(size: 15.5)).foregroundStyle(.white.opacity(0.7))
+                Text(!item.file.isEmpty ? "视频已保存到相册和“视频”列表，AI 会剪掉空档，在回合里测球速。" : item.title.isEmpty ? "这次没有录视频，也没有检测到击球，没有保存。" : "这次没有录视频，训练数据已保存到“视频”列表。").font(.system(size: 15.5)).foregroundStyle(.white.opacity(0.7))
                 Button(action: done) {
                     Text("完成").font(.system(size: 17, weight: .bold)).foregroundStyle(Color.ink).frame(maxWidth: .infinity).frame(height: 52).background(Capsule().fill(Color.lime))
                 }

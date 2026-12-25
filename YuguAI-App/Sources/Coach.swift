@@ -141,7 +141,7 @@ enum MadeKind: String {
 
     struct Fail: LocalizedError { let errorDescription: String? }
 
-    nonisolated static func pass(_ video: URL, rh: Bool, mph: Bool, replay: Bool, doubles: Bool = false, report: @escaping (Double) -> Void) async throws -> (Engine, Processor, ReelTrack) {
+    nonisolated static func pass(_ video: URL, rh: Bool, mph: Bool, replay: Bool, doubles: Bool = false, ranges: [(Double, Double)]? = nil, report: @escaping (Double) -> Void) async throws -> (Engine, Processor, ReelTrack) {
         let engine = try await Engine(modelsDir: EnginePaths.models)
         let asset = AVURLAsset(url: video)
         guard let tr = try await asset.loadTracks(withMediaType: .video).first else { throw Fail(errorDescription: "视频里没有画面") }
@@ -149,30 +149,56 @@ enum MadeKind: String {
         let dur = max(1, try await asset.load(.duration).seconds)
         let p = Processor(engine: engine, rightHanded: rh, mph: mph, fps: fps, size: size, tutor: nil, doubles: doubles, demoID: nil)
         if replay { await p.enableReplay() }
-        let reader = try AVAssetReader(asset: asset)
-        let ro = AVAssetReaderTrackOutput(track: tr, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
-        ro.alwaysCopiesSampleData = false
-        reader.add(ro); reader.startReading()
         let stride = Engine.stride(fps: fps), track = ReelTrack()
-        var i = 0
-        while !Task.isCancelled, let sb = ro.copyNextSampleBuffer(), let pb = CMSampleBufferGetImageBuffer(sb) {
-            defer { i += 1 }
-            let t = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sb))
-            await p.addFrame(pb, time: t)
-            if i % stride == 0 {
-                let r = await p.step(pb, index: i, time: t)
-                if let o = r.1 { track.add(o) }
-                await p.settle()
-            } else if replay { await p.poseOnly(pb, time: t) }
-            if i % 15 == 0 { report(min(1, t / dur)) }
+        let spans = ranges.map { Self.merge($0, total: dur) } ?? [(0, dur)]
+        let work = max(0.001, spans.reduce(0) { $0 + $1.1 - $1.0 })
+        var done = 0.0, seq = 0
+        for (a, b) in spans {
+            try Task.checkCancellation()
+            let reader = try AVAssetReader(asset: asset)
+            if ranges != nil { reader.timeRange = CMTimeRange(start: CMTime(seconds: a, preferredTimescale: 600), end: CMTime(seconds: b, preferredTimescale: 600)) }
+            let ro = AVAssetReaderTrackOutput(track: tr, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+            ro.alwaysCopiesSampleData = false
+            reader.add(ro); reader.startReading()
+            while !Task.isCancelled, let sb = ro.copyNextSampleBuffer() {
+                guard let pb = CMSampleBufferGetImageBuffer(sb) else { continue }
+                let t = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sb))
+                if t < a - 0.02 { continue }
+                let i = ranges == nil ? seq : Int((t * fps).rounded())
+                seq += 1
+                await p.addFrame(pb, time: t)
+                if i % stride == 0 {
+                    let r = await p.step(pb, index: i, time: t)
+                    if let o = r.1 { track.add(o) }
+                    await p.settle()
+                } else if replay { await p.poseOnly(pb, time: t) }
+                if seq % 15 == 0 { report(min(1, (done + t - a) / work)) }
+            }
+            reader.cancelReading()
+            done += b - a
         }
         try Task.checkCancellation()
         return (engine, p, track)
     }
 
+    nonisolated static func merge(_ r: [(Double, Double)], total: Double) -> [(Double, Double)] {
+        var out: [(Double, Double)] = []
+        for (a0, b0) in r.sorted(by: { $0.0 < $1.0 }) {
+            let a = max(0, a0), b = min(total, b0)
+            guard b > a else { continue }
+            if let l = out.last, a <= l.1 + 1.0 { out[out.count - 1].1 = max(l.1, b) } else { out.append((a, b)) }
+        }
+        return out
+    }
+
+    nonisolated static func shotRanges(_ v: VideoItem) -> [(Double, Double)]? {
+        guard v.analyzed, !v.shots.isEmpty else { return nil }
+        return v.shots.map { ($0.time - 3.0, ($0.bounceTime ?? $0.time) + 3.0) }
+    }
+
     nonisolated static func coach(_ v: VideoItem, rh: Bool, mph: Bool, category: String?, out: URL, job: MadeJob) async throws {
         let video = Library.url(v.file)
-        let (engine, p, _) = try await pass(video, rh: rh, mph: mph, replay: true) { x in Task { @MainActor in job.progress = x * 0.5 } }
+        let (engine, p, _) = try await pass(video, rh: rh, mph: mph, replay: true, ranges: shotRanges(v)) { x in Task { @MainActor in job.progress = x * 0.5 } }
         let (track, shots) = await p.replayData()
         let rb = try ReplayBuilder(modelsDir: EnginePaths.models)
         ReplayBuilder.lefty = !rh
@@ -319,7 +345,6 @@ struct MadeVideoView: View {
         .frame(maxWidth: .infinity)
         .background(Color.group)
         .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
         .onAppear {
             guard let v = lib.item(id) else { return }
             if MadeJob.file(kind, v) == nil, job.failed == nil {

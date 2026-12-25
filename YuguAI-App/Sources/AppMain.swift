@@ -7,8 +7,9 @@ import YuguAIKit
 struct YuguAIApp: App {
     @UIApplicationDelegateAdaptor(OrientationDelegate.self) var delegate
     @StateObject var lib = Library()
+    @StateObject var account = Account.shared
     var body: some Scene {
-        WindowGroup { RootView().environmentObject(lib) }
+        WindowGroup { RootView().environmentObject(lib).environmentObject(account) }
     }
 }
 
@@ -40,7 +41,7 @@ func setLandscape(_ on: Bool) {
 struct RootView: View {
     @EnvironmentObject var lib: Library
     @Environment(\.scenePhase) var phase
-    @State var showIntro = true
+    @State var showIntro = !UserDefaults.standard.bool(forKey: "introSeen")
     var body: some View {
         ZStack {
             TabView(selection: $lib.tab) {
@@ -49,8 +50,9 @@ struct RootView: View {
                 MeTab().tag(2).tabItem { Label("我", systemImage: "person") }
             }
             .tint(Color.okGreen)
+            .memberGateHost()
             if showIntro {
-                IntroView { withAnimation(.easeOut(duration: 0.3)) { showIntro = false } }
+                IntroView { UserDefaults.standard.set(true, forKey: "introSeen"); withAnimation(.easeOut(duration: 0.3)) { showIntro = false } }
                     .transition(.opacity)
                     .zIndex(1)
             }
