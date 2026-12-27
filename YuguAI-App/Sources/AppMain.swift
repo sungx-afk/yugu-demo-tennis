@@ -61,13 +61,14 @@ struct RootView: View {
         .onAppear {
             Analyzer.resumePending(lib: lib)
             Task.detached(priority: .utility) { _ = OverlayTimeline.engineStamp }
-            if account.loggedIn { Task { await account.refresh() } }
+            Task { await account.restore() }
         }
         .onChange(of: phase) { _, p in
             if p == .background { MadeJob.sceneActive = false; MadeJob.stopAll(); Analyzer.pauseAll() }
             if p == .active {
                 MadeJob.sceneActive = true
                 if MadeJob.claims == 0 { MadeJob.resumePaused(lib: lib); Analyzer.resumePaused(lib: lib) }
+                if !account.hasStoredToken { Task { await account.restore() } }
             }
         }
     }

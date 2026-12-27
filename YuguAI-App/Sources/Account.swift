@@ -211,6 +211,7 @@ enum Keychain {
     @Published var loginShown = false
     nonisolated private static let profileKey = "account.profile"
 
+    var hasStoredToken: Bool { token != nil }
     var loggedIn: Bool { token != nil && profile != nil }
     var isMember: Bool { guard loggedIn, let u = profile?.memberUntil else { return false }; return u > Date() }
     var hasPassword: Bool { profile?.hasPassword ?? true }
@@ -232,10 +233,21 @@ enum Keychain {
 
     // MARK: - 登录态同步
 
+    /// 从 Keychain / UserDefaults 恢复登录态；若 access_token 已过期则尝试用 refresh_token 续期。
+    func restore() async {
+        if token == nil {
+            token = Keychain.get("access_token") ?? Keychain.get("token")
+            refreshToken = Keychain.get("refresh_token")
+        }
+        guard token != nil else { return }
+        if profile == nil { profile = Self.storedProfile() }
+        await refresh()
+    }
+
     func refresh() async {
         guard token != nil else { return }
         do {
-            let u = try await send(ServerUser.self, "users/me")
+            let u = try await send(ServerUser.self, "users/me", auth: true)
             store(makeProfile(u))
         } catch {
             if (error as? AccountError)?.code == "UNAUTHORIZED" { clear() }
@@ -400,10 +412,13 @@ enum Keychain {
 
     private func send<T: Decodable>(_ type: T.Type, _ path: String, method: String = "GET", body: [String: Any]? = nil, query: [String: String]? = nil, auth: Bool = false) async throws -> T {
         let data = try await perform(path, method: method, body: body, query: query, auth: auth, allowRefresh: true)
-        guard let env = try? JSONDecoder().decode(Envelope<T>.self, from: data), let value = env.data else {
-            throw AccountError(message: "服务返回异常，请稍后重试")
+        if let env = try? JSONDecoder().decode(Envelope<T>.self, from: data), let value = env.data {
+            return value
         }
-        return value
+        if let header = try? JSONDecoder().decode(EnvelopeHeader.self, from: data), header.code != "OK" {
+            throw AccountError(code: header.code, message: TennisAPI.message(for: header.code, fallback: header.message))
+        }
+        throw AccountError(message: "服务返回异常，请稍后重试")
     }
 
     private func sendVoid(_ path: String, method: String = "GET", body: [String: Any]? = nil, query: [String: String]? = nil, auth: Bool = false) async throws {
@@ -426,17 +441,30 @@ enum Keychain {
         if auth, let token { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
 
         let data: Data
+        let statusCode: Int
         do {
-            (data, _) = try await URLSession.shared.data(for: req)
+            let result = try await URLSession.shared.data(for: req)
+            data = result.0
+            statusCode = (result.1 as? HTTPURLResponse)?.statusCode ?? 0
         } catch {
             throw AccountError(message: "网络连接失败，请检查网络后重试")
         }
         guard let header = try? JSONDecoder().decode(EnvelopeHeader.self, from: data) else {
+            if statusCode == 401, auth {
+                if allowRefresh, let rt = refreshToken,
+                   let fresh = try? await send(ServerToken.self, "auth/refresh", method: "POST", body: ["refresh_token": rt]) {
+                    saveTokens(fresh)
+                    return try await perform(path, method: method, body: body, query: query, auth: true, allowRefresh: false)
+                }
+                clear()
+                throw AccountError(code: "UNAUTHORIZED", message: TennisAPI.message(for: "UNAUTHORIZED", fallback: nil))
+            }
             throw AccountError(message: "服务返回异常，请稍后重试")
         }
         if header.code != "OK" {
-            if header.code == "UNAUTHORIZED", auth, allowRefresh, let rt = refreshToken {
-                if let fresh = try? await send(ServerToken.self, "auth/refresh", method: "POST", body: ["refresh_token": rt]) {
+            if (header.code == "UNAUTHORIZED" || statusCode == 401), auth {
+                if allowRefresh, let rt = refreshToken,
+                   let fresh = try? await send(ServerToken.self, "auth/refresh", method: "POST", body: ["refresh_token": rt]) {
                     saveTokens(fresh)
                     return try await perform(path, method: method, body: body, query: query, auth: true, allowRefresh: false)
                 }
