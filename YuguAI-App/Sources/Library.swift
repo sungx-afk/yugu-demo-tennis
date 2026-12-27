@@ -78,6 +78,7 @@ struct VideoItem: Codable, Identifiable {
     var runMark: String?
     var rallies: [RallyClip] = []
     var keptFile: String?
+    var cloudVideoID: String?
     var unit = "km/h"
 }
 

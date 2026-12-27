@@ -99,6 +99,25 @@ private enum TennisAPI {
         case "CAPTCHA_REQUIRED": return "需要完成人机校验，请稍后再试"
         case "TOO_MANY_REQUESTS": return "操作太频繁，请稍后再试"
         case "INTERNAL_ERROR", "STORAGE_SERVICE_ERROR", "UPLOAD_TICKET_FAILED": return "服务暂时不可用，请稍后重试"
+        case "VIDEO_FILE_INVALID": return "仅支持 mp4、mov、webm 视频"
+        case "VIDEO_TOO_LARGE": return "视频超过 500MB 上限"
+        case "VIDEO_QUOTA_EXCEEDED": return "云端存储空间已满"
+        case "VIDEO_NOT_FOUND": return "云端视频不存在或已删除"
+        case "VIDEO_FORBIDDEN": return "无权操作该视频"
+        case "VIDEO_NOT_READY": return "视频尚未上传完成，请稍后再试"
+        case "COMMENT_CONTENT_INVALID": return "请输入评论内容或添加图片"
+        case "COMMENT_CONTENT_TOO_LONG": return "评论不能超过 1000 字"
+        case "COMMENT_IMAGES_TOO_MANY": return "最多添加 9 张图片"
+        case "IMAGE_FILE_INVALID": return "图片仅支持 jpg、jpeg、png、webp"
+        case "IMAGE_TOO_LARGE": return "单张图片不能超过 10MB"
+        case "IMAGE_NOT_READY": return "图片还在处理中，请稍后再试"
+        case "COMMENT_NOT_FOUND": return "评论不存在或已删除"
+        case "COMMENT_FORBIDDEN": return "只能删除自己的评论"
+        case "COMMENT_TOO_FREQUENT": return "评论太频繁，请稍后再试"
+        case "SHARE_NOT_FOUND", "SHARE_EXPIRED", "SHARE_REVOKED": return "分享链接已失效"
+        case "SHARE_PASSWORD_REQUIRED": return "该分享需要访问密码"
+        case "SHARE_PASSWORD_INVALID": return "分享访问密码错误"
+        case "SHARE_ACCESS_DENIED": return "无权访问该分享"
         default:
             if let fallback, !fallback.isEmpty, fallback != "success" { return fallback }
             return "操作失败，请稍后重试（\(code)）"
@@ -379,21 +398,26 @@ enum Keychain {
 
     // MARK: - HTTP
 
-    private func send<T: Decodable>(_ type: T.Type, _ path: String, method: String = "GET", body: [String: Any]? = nil, auth: Bool = false) async throws -> T {
-        let data = try await perform(path, method: method, body: body, auth: auth, allowRefresh: true)
+    private func send<T: Decodable>(_ type: T.Type, _ path: String, method: String = "GET", body: [String: Any]? = nil, query: [String: String]? = nil, auth: Bool = false) async throws -> T {
+        let data = try await perform(path, method: method, body: body, query: query, auth: auth, allowRefresh: true)
         guard let env = try? JSONDecoder().decode(Envelope<T>.self, from: data), let value = env.data else {
             throw AccountError(message: "服务返回异常，请稍后重试")
         }
         return value
     }
 
-    private func sendVoid(_ path: String, method: String = "GET", body: [String: Any]? = nil, auth: Bool = false) async throws {
-        _ = try await perform(path, method: method, body: body, auth: auth, allowRefresh: true)
+    private func sendVoid(_ path: String, method: String = "GET", body: [String: Any]? = nil, query: [String: String]? = nil, auth: Bool = false) async throws {
+        _ = try await perform(path, method: method, body: body, query: query, auth: auth, allowRefresh: true)
     }
 
-    private func perform(_ path: String, method: String, body: [String: Any]?, auth: Bool, allowRefresh: Bool) async throws -> Data {
+    private func perform(_ path: String, method: String, body: [String: Any]?, query: [String: String]?, auth: Bool, allowRefresh: Bool) async throws -> Data {
         let clean = path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        var req = URLRequest(url: TennisAPI.baseURL.appendingPathComponent(clean))
+        var url = TennisAPI.baseURL.appendingPathComponent(clean)
+        if let query, !query.isEmpty, var comp = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+            comp.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) }
+            if let built = comp.url { url = built }
+        }
+        var req = URLRequest(url: url)
         req.httpMethod = method
         req.timeoutInterval = 25
         req.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
@@ -414,7 +438,7 @@ enum Keychain {
             if header.code == "UNAUTHORIZED", auth, allowRefresh, let rt = refreshToken {
                 if let fresh = try? await send(ServerToken.self, "auth/refresh", method: "POST", body: ["refresh_token": rt]) {
                     saveTokens(fresh)
-                    return try await perform(path, method: method, body: body, auth: true, allowRefresh: false)
+                    return try await perform(path, method: method, body: body, query: query, auth: true, allowRefresh: false)
                 }
                 clear()
             }
@@ -458,4 +482,258 @@ enum Keychain {
         let p = normalizePhone(phone)
         return p.count == 11 ? String(p.prefix(3)) + "****" + String(p.suffix(4)) : phone
     }
+}
+
+// MARK: - 云端视频、分享与评论（FR-10 / FR-11）
+
+struct CloudVideo: Decodable {
+    let video_id: String
+    let filename: String
+    let size: Int?
+    let ext: String?
+    let content_type: String?
+    let status: String
+    let duration: Int?
+    let cover_url: String?
+    let share_count: Int?
+    let created_at: String?
+    let uploaded_at: String?
+}
+
+struct CloudVideoList: Decodable {
+    let items: [CloudVideo]
+    let page: Int?
+    let page_size: Int?
+    let total: Int?
+}
+
+struct UploadTicket: Decodable {
+    let video_id: String
+    let upload_url: String
+    let token: String
+    let save_key: String?
+    let expires_in: Int?
+    let callback_url: String?
+}
+
+struct ImageUploadTicket: Decodable {
+    let image_id: String
+    let upload_url: String
+    let token: String
+    let save_key: String?
+    let expires_in: Int?
+    let callback_url: String?
+}
+
+struct CloudPlayURL: Decodable {
+    let play_url: String
+    let download_url: String?
+    let expires_in: Int?
+    let cover_url: String?
+}
+
+struct CloudShare: Decodable, Identifiable {
+    var id: String { share_id }
+    let share_id: String
+    let share_token: String?
+    let share_url: String?
+    let video_id: String?
+    let status: String?
+    let expires_at: String?
+    let need_password: Bool?
+    let allow_download: Bool?
+    let require_login: Bool?
+    let max_views: Int?
+    let view_count: Int?
+    let remark: String?
+    let created_at: String?
+    let revoked_at: String?
+}
+
+struct CloudCommentAuthor: Decodable {
+    let user_id: String
+    let phone_masked: String?
+    let nickname: String?
+}
+
+struct CloudCommentImage: Decodable {
+    let image_id: String
+    let url: String?
+}
+
+struct CloudComment: Decodable, Identifiable {
+    var id: String { comment_id }
+    let comment_id: String
+    let video_id: String?
+    let root_id: String?
+    let parent_id: String?
+    let reply_to_user_id: String?
+    let author: CloudCommentAuthor?
+    let content: String?
+    let images: [CloudCommentImage]?
+    var like_count: Int?
+    var reply_count: Int?
+    var liked: Bool?
+    let status: String?
+    let created_at: String?
+    let preview_replies: [CloudComment]?
+}
+
+struct CloudCommentList: Decodable {
+    let items: [CloudComment]
+    let page: Int?
+    let page_size: Int?
+    let total: Int?
+}
+
+struct CloudLikeResult: Decodable {
+    let video_id: String?
+    let comment_id: String?
+    let liked: Bool?
+    let like_count: Int?
+}
+
+extension Account {
+    // FR-10 视频存储与分享
+
+    func uploadLocalVideo(url: URL, displayName: String? = nil) async throws -> String {
+        let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
+        guard size > 0 else { throw AccountError(message: "视频文件为空或无法读取") }
+        let ext = url.pathExtension.lowercased()
+        guard ["mp4", "mov", "webm"].contains(ext) else { throw AccountError(message: "仅支持 mp4、mov、webm 视频") }
+        let filename = displayName.map { $0.hasSuffix(".\(ext)") ? $0 : "\($0).\(ext)" } ?? url.lastPathComponent
+        let mime = ext == "mov" ? "video/quicktime" : "video/\(ext)"
+        let ticket = try await send(UploadTicket.self, "videos/upload-ticket", method: "POST", body: [
+            "filename": filename, "size": size, "ext": ext, "content_type": mime
+        ], auth: true)
+        let data = try Data(contentsOf: url)
+        try await uploadToQiniu(uploadURL: ticket.upload_url, token: ticket.token, fileData: data, filename: filename, contentType: mime)
+        try await waitForVideoReady(ticket.video_id)
+        return ticket.video_id
+    }
+
+    func cloudVideos(page: Int = 1, pageSize: Int = 20) async throws -> CloudVideoList {
+        try await send(CloudVideoList.self, "videos", query: ["page": "\(page)", "page_size": "\(pageSize)"], auth: true)
+    }
+
+    func cloudVideo(_ videoID: String) async throws -> CloudVideo {
+        try await send(CloudVideo.self, "videos/\(videoID)", auth: true)
+    }
+
+    func cloudPlayURL(_ videoID: String) async throws -> CloudPlayURL {
+        try await send(CloudPlayURL.self, "videos/\(videoID)/play-url", query: ["expires_in": "3600"], auth: true)
+    }
+
+    func deleteCloudVideo(_ videoID: String) async throws {
+        _ = try await sendVoid("videos/\(videoID)", method: "DELETE", auth: true)
+    }
+
+    func createShare(videoID: String, expiresIn: Int = 604800, needPassword: Bool = false, password: String? = nil, allowDownload: Bool = false, requireLogin: Bool = false, maxViews: Int = 0, remark: String? = nil) async throws -> CloudShare {
+        var body: [String: Any] = ["expires_in": expiresIn, "need_password": needPassword, "allow_download": allowDownload, "require_login": requireLogin, "max_views": maxViews]
+        if needPassword { body["password"] = password ?? "" }
+        if let remark, !remark.isEmpty { body["remark"] = remark }
+        return try await send(CloudShare.self, "videos/\(videoID)/shares", method: "POST", body: body, auth: true)
+    }
+
+    func cloudShares(videoID: String) async throws -> [CloudShare] {
+        let data = try await send(CloudShareList.self, "videos/\(videoID)/shares", auth: true)
+        return data.items
+    }
+
+    func revokeShare(shareID: String) async throws {
+        _ = try await sendVoid("shares/\(shareID)", method: "DELETE", auth: true)
+    }
+
+    // FR-11 评论、回复、点赞与评论图片
+
+    func uploadCommentImage(data: Data, filename: String, ext: String, contentType: String) async throws -> String {
+        let ticket = try await send(ImageUploadTicket.self, "comments/images/upload-ticket", method: "POST", body: [
+            "filename": filename, "size": data.count, "ext": ext, "content_type": contentType
+        ], auth: true)
+        try await uploadToQiniu(uploadURL: ticket.upload_url, token: ticket.token, fileData: data, filename: filename, contentType: contentType)
+        try await Task.sleep(nanoseconds: 400_000_000)
+        return ticket.image_id
+    }
+
+    func cloudComments(videoID: String, page: Int = 1, sort: String = "latest") async throws -> CloudCommentList {
+        try await send(CloudCommentList.self, "videos/\(videoID)/comments", query: ["page": "\(page)", "page_size": "20", "sort": sort], auth: true)
+    }
+
+    func cloudReplies(commentID: String, page: Int = 1) async throws -> CloudCommentList {
+        try await send(CloudCommentList.self, "comments/\(commentID)/replies", query: ["page": "\(page)", "page_size": "20"], auth: true)
+    }
+
+    func postComment(videoID: String, content: String, imageIDs: [String] = []) async throws -> CloudComment {
+        try await send(CloudComment.self, "videos/\(videoID)/comments", method: "POST", body: [
+            "content": content, "image_ids": imageIDs
+        ], auth: true)
+    }
+
+    func postReply(commentID: String, content: String, imageIDs: [String] = []) async throws -> CloudComment {
+        try await send(CloudComment.self, "comments/\(commentID)/replies", method: "POST", body: [
+            "content": content, "image_ids": imageIDs
+        ], auth: true)
+    }
+
+    func deleteComment(commentID: String) async throws {
+        _ = try await sendVoid("comments/\(commentID)", method: "DELETE", auth: true)
+    }
+
+    func likeVideo(videoID: String, liked: Bool) async throws -> CloudLikeResult {
+        try await send(CloudLikeResult.self, "videos/\(videoID)/like", method: liked ? "POST" : "DELETE", auth: true)
+    }
+
+    func likeComment(commentID: String, liked: Bool) async throws -> CloudLikeResult {
+        try await send(CloudLikeResult.self, "comments/\(commentID)/like", method: liked ? "POST" : "DELETE", auth: true)
+    }
+
+    // MARK: 七牛直传
+
+    private func waitForVideoReady(_ videoID: String) async throws {
+        for _ in 0..<20 {
+            let v = try await cloudVideo(videoID)
+            if v.status == "ready" { return }
+            if v.status == "expired" { throw AccountError(message: "上传已过期，请重试") }
+            try await Task.sleep(nanoseconds: 500_000_000)
+        }
+        throw AccountError(message: "视频还在处理中，请稍后在云端视频列表查看")
+    }
+
+    private func uploadToQiniu(uploadURL: String, token: String, fileData: Data, filename: String, contentType: String) async throws {
+        guard let url = URL(string: uploadURL) else { throw AccountError(message: "上传地址无效") }
+        let boundary = "Boundary-\(UUID().uuidString)"
+        let safeName = filename.replacingOccurrences(of: "\"", with: "")
+        var body = Data()
+        func field(_ name: String, _ value: String) {
+            body.append("--\(boundary)\r\n".data(using: .utf8)!)
+            body.append("Content-Disposition: form-data; name=\"\(name)\"\r\n\r\n".data(using: .utf8)!)
+            body.append(value.data(using: .utf8)!)
+            body.append("\r\n".data(using: .utf8)!)
+        }
+        field("token", token)
+        body.append("--\(boundary)\r\n".data(using: .utf8)!)
+        body.append("Content-Disposition: form-data; name=\"file\"; filename=\"\(safeName)\"\r\n".data(using: .utf8)!)
+        body.append("Content-Type: \(contentType)\r\n\r\n".data(using: .utf8)!)
+        body.append(fileData)
+        body.append("\r\n--\(boundary)--\r\n".data(using: .utf8)!)
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 300
+        req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        req.httpBody = body
+        do {
+            let (_, resp) = try await URLSession.shared.data(for: req)
+            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                throw AccountError(message: "上传失败，请稍后重试")
+            }
+        } catch let e as AccountError {
+            throw e
+        } catch {
+            throw AccountError(message: "上传失败，请检查网络后重试")
+        }
+    }
+}
+
+private struct CloudShareList: Decodable {
+    let items: [CloudShare]
 }
