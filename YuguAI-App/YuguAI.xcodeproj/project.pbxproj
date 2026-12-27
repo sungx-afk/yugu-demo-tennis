@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		D1A5B7C20000000000000003 /* Qiniu in Frameworks */ = {isa = PBXBuildFile; productRef = D1A5B7C20000000000000002 /* Qiniu */; };
 		07AE7417A132571B0D5C206E /* DetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C238CAD66546D1C311B8907D /* DetailView.swift */; };
 		08E9BB8BBB6048BC29F3136C /* LayerViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = E98FBE564F0A6B9796143068 /* LayerViews.swift */; };
 		12DBC9C3B25048E7C474119F /* VerifyView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2812851E00C6C89B05633F5 /* VerifyView.swift */; };
@@ -88,6 +89,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				9A2C1164307DDA8F23E76D0B /* YuguAIKit.xcframework in Frameworks */,
+				D1A5B7C20000000000000003 /* Qiniu in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -175,9 +177,11 @@
 			buildRules = (
 			);
 			dependencies = (
+				D1A5B7C20000000000000004 /* XCSwiftPackageProductDependency "Qiniu" */,
 			);
 			name = YuguAI;
 			packageProductDependencies = (
+				D1A5B7C20000000000000002 /* Qiniu */,
 			);
 			productName = YuguAI;
 			productReference = 0A5B4A18BF67F79C8AFB1B93 /* YuguAI.app */;
@@ -191,6 +195,9 @@
 			attributes = {
 				BuildIndependentTargetsInParallel = YES;
 				LastUpgradeCheck = 1430;
+				packageReferences = (
+					D1A5B7C20000000000000001 /* XCRemoteSwiftPackageReference "objc-sdk" */,
+				);
 				TargetAttributes = {
 					78C9CDEC485C8F3FDB8DFD84 = {
 						DevelopmentTeam = KK9QMBAL73;
@@ -457,6 +464,31 @@
 			defaultConfigurationName = Debug;
 		};
 /* End XCConfigurationList section */
+/* Begin PBXTargetDependency section */
+		D1A5B7C20000000000000004 /* XCSwiftPackageProductDependency "Qiniu" */ = {
+			isa = PBXTargetDependency;
+			productRef = D1A5B7C20000000000000002 /* Qiniu */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		D1A5B7C20000000000000001 /* XCRemoteSwiftPackageReference "objc-sdk" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/qiniu/objc-sdk";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 8.9.3;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		D1A5B7C20000000000000002 /* Qiniu */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = D1A5B7C20000000000000001 /* XCRemoteSwiftPackageReference "objc-sdk" */;
+			productName = Qiniu;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 01ED4E53AC70362C122EB3F8 /* Project object */;
 }

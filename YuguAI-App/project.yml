@@ -1,4 +1,8 @@
 name: YuguAI
+packages:
+  Qiniu:
+    url: https://github.com/qiniu/objc-sdk
+    from: 8.9.3
 options:
   bundleIdPrefix: app.yuguai
   deploymentTarget:
@@ -18,6 +22,7 @@ targets:
     dependencies:
       - framework: ../YuguAIKit.xcframework
         embed: true
+      - package: Qiniu
     info:
       path: Info.plist
       properties:

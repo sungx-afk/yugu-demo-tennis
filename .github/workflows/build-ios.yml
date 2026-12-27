@@ -78,6 +78,9 @@ jobs:
 
           echo "APP_STORE_CONNECT_API_KEY_PATH=$KEY_PATH" >> "$GITHUB_ENV"
 
+      - name: Ensure Qiniu SwiftPM dependency
+        run: ./scripts/ensure-qiniu-spm.sh
+
       - name: Archive with automatic signing
         run: |
           set -euo pipefail

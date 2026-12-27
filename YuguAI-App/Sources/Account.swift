@@ -1,4 +1,5 @@
 import Foundation
+import QiniuSDK
 import Security
 import SwiftUI
 
@@ -634,8 +635,7 @@ extension Account {
         let ticket = try await send(UploadTicket.self, "videos/upload-ticket", method: "POST", body: [
             "filename": filename, "size": size, "ext": ext, "content_type": mime
         ], auth: true)
-        let data = try Data(contentsOf: url)
-        try await uploadToQiniu(uploadURL: ticket.upload_url, token: ticket.token, key: ticket.save_key, fileData: data, filename: filename, contentType: mime)
+        try await uploadToQiniu(uploadURL: ticket.upload_url, token: ticket.token, key: ticket.save_key, filePath: url.path, fileData: nil, filename: filename, contentType: mime)
         try await waitForVideoReady(ticket.video_id)
         return ticket.video_id
     }
@@ -678,7 +678,7 @@ extension Account {
         let ticket = try await send(ImageUploadTicket.self, "comments/images/upload-ticket", method: "POST", body: [
             "filename": filename, "size": data.count, "ext": ext, "content_type": contentType
         ], auth: true)
-        try await uploadToQiniu(uploadURL: ticket.upload_url, token: ticket.token, key: ticket.save_key, fileData: data, filename: filename, contentType: contentType)
+        try await uploadToQiniu(uploadURL: ticket.upload_url, token: ticket.token, key: ticket.save_key, filePath: nil, fileData: data, filename: filename, contentType: contentType)
         try await Task.sleep(nanoseconds: 400_000_000)
         return ticket.image_id
     }
@@ -733,7 +733,7 @@ extension Account {
     }
 
     /// 七牛上传凭证格式为 `<AK>:<urlsafe_base64(putPolicy)>`，putPolicy 未签名，可本地解析出 scope/saveKey。
-    private func qiniuPutPolicy(_ token: String) -> QiniuPutPolicy? {
+    private static func qiniuPutPolicy(_ token: String) -> QiniuPutPolicy? {
         guard let encoded = token.split(separator: ":").last, encoded.count > 8 else { return nil }
         var base64 = encoded.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
         base64 += String(repeating: "=", count: (4 - base64.count % 4) % 4)
@@ -741,75 +741,86 @@ extension Account {
         return try? JSONDecoder().decode(QiniuPutPolicy.self, from: data)
     }
 
-    private func uploadToQiniu(uploadURL: String, token: String, key: String?, fileData: Data, filename: String, contentType: String) async throws {
-        guard let url = URL(string: uploadURL) else { throw AccountError(message: "上传地址无效") }
-        let boundary = "Boundary-\(UUID().uuidString)"
-        let policy = qiniuPutPolicy(token)
+    private static let qiniuManager: QNUploadManager = {
+        let config = QNConfiguration.buildV2 { b in
+            let autoZone = QNAutoZone()
+            autoZone.setDefaultZones([QNFixedZone.createWithRegionId("z0")])
+            b?.useHttps = true
+            b?.zone = autoZone
+            b?.timeoutInterval = 120
+            b?.useConcurrentResumeUpload = true
+            b?.concurrentTaskCount = 2
+        }
+        return QNUploadManager(configuration: config)
+    }()
+
+    private func uploadToQiniu(
+        uploadURL: String,
+        token: String,
+        key: String?,
+        filePath: String?,
+        fileData: Data?,
+        filename: String,
+        contentType: String
+    ) async throws {
+        guard filePath != nil || fileData != nil else { throw AccountError(message: "上传文件为空") }
+        let policy = Self.qiniuPutPolicy(token)
         let scopeKey: String? = {
             guard let scope = policy?.scope, let i = scope.firstIndex(of: ":") else { return nil }
             let k = String(scope[scope.index(after: i)...])
-            return k.isEmpty ? nil : k
+            return k.isEmpty || k.hasSuffix("*") || k.contains("$(") ? nil : k
         }()
-        // 凭证 scope 指定固定 key 时，表单 key 必须与 scope 完全一致；否则优先使用凭证中的 saveKey。
-        let candidateKey: String? = {
-            if let scopeKey, !scopeKey.hasSuffix("*") { return scopeKey }
-            return policy?.saveKey ?? key
-        }()
-        let formKey: String? = {
-            guard let k = candidateKey, !k.isEmpty, !k.contains("$(") else { return nil }
-            return k
-        }()
-        let rawName = candidateKey?.split(separator: "/").last.map(String.init) ?? filename
-        let safeName = rawName.filter { guard let v = $0.unicodeScalars.first?.value else { return false }; return v >= 0x20 && v < 0x7F && $0 != "\"" }
-            .replacingOccurrences(of: "\r", with: "").replacingOccurrences(of: "\n", with: "")
-        let uploadName = safeName.isEmpty ? "upload.bin" : safeName
-        var body = Data()
-        func field(_ name: String, _ value: String) {
-            body.append("--\(boundary)\r\n".data(using: .utf8)!)
-            body.append("Content-Disposition: form-data; name=\"\(name)\"\r\n\r\n".data(using: .utf8)!)
-            body.append(value.data(using: .utf8)!)
-            body.append("\r\n".data(using: .utf8)!)
-        }
-        field("token", token)
-        if let formKey, !formKey.isEmpty { field("key", formKey) }
-        field("x:name", (uploadName as NSString).deletingPathExtension)
-        body.append("--\(boundary)\r\n".data(using: .utf8)!)
-        body.append("Content-Disposition: form-data; name=\"file\"; filename=\"\(uploadName)\"\r\n".data(using: .utf8)!)
-        body.append("Content-Type: \(contentType)\r\n\r\n".data(using: .utf8)!)
-        body.append(fileData)
-        body.append("\r\n--\(boundary)--\r\n".data(using: .utf8)!)
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.timeoutInterval = 300
-        req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
-        req.httpBody = body
-        do {
-            let (respData, resp) = try await URLSession.shared.data(for: req)
-            guard let http = resp as? HTTPURLResponse else { throw AccountError(message: "上传失败，请检查网络后重试") }
-            if !(200..<300).contains(http.statusCode) {
-                let text = String(data: respData, encoding: .utf8) ?? ""
-                throw AccountError(code: "QINIU_HTTP_\(http.statusCode)", message: qiniuMessage(status: http.statusCode, body: text, scope: policy?.scope, formKey: formKey))
+        // scope 固定 key 时按 scope 原样传入；否则传 nil，由七牛按 putPolicy.saveKey 生成，避免 key 与 scope 冲突。
+        let formKey = scopeKey ?? (key?.contains("$(") == true ? nil : key)
+        let baseName = (formKey ?? key)?.split(separator: "/").last.map(String.init) ?? filename
+        let safeName = baseName.filter { guard let v = $0.unicodeScalars.first?.value else { return false }; return v >= 0x20 && v < 0x7F && $0 != "\"" }
+        let stem = safeName.isEmpty ? "upload" : (safeName as NSString).deletingPathExtension
+        let option = QNUploadOption(
+            mime: contentType,
+            progressHandler: nil,
+            params: ["x:name": stem],
+            checkCrc: false,
+            cancellationSignal: nil
+        )
+        let manager = Self.qiniuManager
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+            let complete: QNUpCompletionHandler = { info, _, _ in
+                guard let info else {
+                    cont.resume(throwing: AccountError(message: "上传失败，请检查网络后重试"))
+                    return
+                }
+                if info.isOK {
+                    cont.resume()
+                } else {
+                    let status = Int(info.statusCode)
+                    let body = info.message ?? (info.responseDictionary?["error"] as? String) ?? info.error?.localizedDescription ?? ""
+                    cont.resume(throwing: AccountError(
+                        code: "QINIU_HTTP_\(status)",
+                        message: Self.qiniuMessage(status: status, body: body, scope: policy?.scope, formKey: formKey)
+                    ))
+                }
             }
-        } catch let e as AccountError {
-            throw e
-        } catch {
-            throw AccountError(message: "上传失败，请检查网络后重试")
+            if let filePath {
+                manager.putFile(filePath, key: formKey, token: token, complete: complete, option: option)
+            } else if let fileData {
+                manager.putData(fileData, key: formKey, token: token, complete: complete, option: option)
+            }
         }
     }
 
-    private func qiniuMessage(status: Int, body: String, scope: String? = nil, formKey: String? = nil) -> String {
+    private nonisolated static func qiniuMessage(status: Int, body: String, scope: String? = nil, formKey: String? = nil) -> String {
+        var err = body.trimmingCharacters(in: .whitespacesAndNewlines)
         if let obj = try? JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any],
-           let err = (obj["error"] as? String) ?? (obj["msg"] as? String) ?? (obj["message"] as? String), !err.isEmpty {
-            let lower = err.lowercased()
-            if lower.contains("bad token") || lower.contains("expired") { return "上传凭证已过期，请重新上传" }
-            if lower.contains("key") || lower.contains("scope") {
-                return "上传文件标识不匹配（key=\(formKey ?? "未传")，scope=\(scope ?? "未知")）：\(err)"
-            }
-            if lower.contains("callback") { return "服务端回调失败：\(err)" }
-            return "上传失败：\(err)"
+           let msg = (obj["error"] as? String) ?? (obj["msg"] as? String) ?? (obj["message"] as? String), !msg.isEmpty {
+            err = msg
         }
-        let raw = body.trimmingCharacters(in: .whitespacesAndNewlines)
-        return raw.isEmpty ? "上传失败（HTTP \(status)），请稍后重试" : "上传失败（HTTP \(status)）：\(raw.prefix(200))"
+        let lower = err.lowercased()
+        if lower.contains("bad token") || lower.contains("expired") || lower.contains("token") { return "上传凭证已过期或无效，请重新上传（\(err)）" }
+        if lower.contains("key") || lower.contains("scope") {
+            return "上传文件标识不匹配（key=\(formKey ?? "由凭证生成")，scope=\(scope ?? "未知")）：\(err)"
+        }
+        if lower.contains("callback") { return "服务端回调失败：\(err)" }
+        return err.isEmpty ? "上传失败（HTTP \(status)），请稍后重试" : "上传失败：\(err)"
     }
 }
 
