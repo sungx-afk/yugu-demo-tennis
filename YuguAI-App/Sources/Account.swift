@@ -727,10 +727,39 @@ extension Account {
         throw AccountError(message: "视频还在处理中，请稍后在云端视频列表查看")
     }
 
+    private struct QiniuPutPolicy: Decodable {
+        let scope: String?
+        let saveKey: String?
+    }
+
+    /// 七牛上传凭证格式为 `<AK>:<urlsafe_base64(putPolicy)>`，putPolicy 未签名，可本地解析出 scope/saveKey。
+    private func qiniuPutPolicy(_ token: String) -> QiniuPutPolicy? {
+        guard let encoded = token.split(separator: ":").last, encoded.count > 8 else { return nil }
+        var base64 = encoded.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        base64 += String(repeating: "=", count: (4 - base64.count % 4) % 4)
+        guard let data = Data(base64Encoded: base64) else { return nil }
+        return try? JSONDecoder().decode(QiniuPutPolicy.self, from: data)
+    }
+
     private func uploadToQiniu(uploadURL: String, token: String, key: String?, fileData: Data, filename: String, contentType: String) async throws {
         guard let url = URL(string: uploadURL) else { throw AccountError(message: "上传地址无效") }
         let boundary = "Boundary-\(UUID().uuidString)"
-        let rawName = key?.split(separator: "/").last.map(String.init) ?? filename
+        let policy = qiniuPutPolicy(token)
+        let scopeKey: String? = {
+            guard let scope = policy?.scope, let i = scope.firstIndex(of: ":") else { return nil }
+            let k = String(scope[scope.index(after: i)...])
+            return k.isEmpty ? nil : k
+        }()
+        // 凭证 scope 指定固定 key 时，表单 key 必须与 scope 完全一致；否则优先使用凭证中的 saveKey。
+        let candidateKey: String? = {
+            if let scopeKey, !scopeKey.hasSuffix("*") { return scopeKey }
+            return policy?.saveKey ?? key
+        }()
+        let formKey: String? = {
+            guard let k = candidateKey, !k.isEmpty, !k.contains("$(") else { return nil }
+            return k
+        }()
+        let rawName = candidateKey?.split(separator: "/").last.map(String.init) ?? filename
         let safeName = rawName.filter { guard let v = $0.unicodeScalars.first?.value else { return false }; return v >= 0x20 && v < 0x7F && $0 != "\"" }
             .replacingOccurrences(of: "\r", with: "").replacingOccurrences(of: "\n", with: "")
         let uploadName = safeName.isEmpty ? "upload.bin" : safeName
@@ -741,8 +770,9 @@ extension Account {
             body.append(value.data(using: .utf8)!)
             body.append("\r\n".data(using: .utf8)!)
         }
-        if let key, !key.isEmpty { field("key", key) }
         field("token", token)
+        if let formKey, !formKey.isEmpty { field("key", formKey) }
+        field("x:name", (uploadName as NSString).deletingPathExtension)
         body.append("--\(boundary)\r\n".data(using: .utf8)!)
         body.append("Content-Disposition: form-data; name=\"file\"; filename=\"\(uploadName)\"\r\n".data(using: .utf8)!)
         body.append("Content-Type: \(contentType)\r\n\r\n".data(using: .utf8)!)
@@ -758,7 +788,7 @@ extension Account {
             guard let http = resp as? HTTPURLResponse else { throw AccountError(message: "上传失败，请检查网络后重试") }
             if !(200..<300).contains(http.statusCode) {
                 let text = String(data: respData, encoding: .utf8) ?? ""
-                throw AccountError(code: "QINIU_HTTP_\(http.statusCode)", message: qiniuMessage(status: http.statusCode, body: text))
+                throw AccountError(code: "QINIU_HTTP_\(http.statusCode)", message: qiniuMessage(status: http.statusCode, body: text, scope: policy?.scope, formKey: formKey))
             }
         } catch let e as AccountError {
             throw e
@@ -767,16 +797,19 @@ extension Account {
         }
     }
 
-    private func qiniuMessage(status: Int, body: String) -> String {
+    private func qiniuMessage(status: Int, body: String, scope: String? = nil, formKey: String? = nil) -> String {
         if let obj = try? JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any],
            let err = (obj["error"] as? String) ?? (obj["msg"] as? String) ?? (obj["message"] as? String), !err.isEmpty {
             let lower = err.lowercased()
             if lower.contains("bad token") || lower.contains("expired") { return "上传凭证已过期，请重新上传" }
-            if lower.contains("key") { return "上传文件标识不匹配：\(err)" }
+            if lower.contains("key") || lower.contains("scope") {
+                return "上传文件标识不匹配（key=\(formKey ?? "未传")，scope=\(scope ?? "未知")）：\(err)"
+            }
             if lower.contains("callback") { return "服务端回调失败：\(err)" }
             return "上传失败：\(err)"
         }
-        return "上传失败（HTTP \(status)），请稍后重试"
+        let raw = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        return raw.isEmpty ? "上传失败（HTTP \(status)），请稍后重试" : "上传失败（HTTP \(status)）：\(raw.prefix(200))"
     }
 }
 
