@@ -40,6 +40,7 @@ func setLandscape(_ on: Bool) {
 
 struct RootView: View {
     @EnvironmentObject var lib: Library
+    @EnvironmentObject var account: Account
     @Environment(\.scenePhase) var phase
     @State var showIntro = !UserDefaults.standard.bool(forKey: "introSeen")
     var body: some View {
@@ -57,7 +58,11 @@ struct RootView: View {
                     .zIndex(1)
             }
         }
-        .onAppear { Analyzer.resumePending(lib: lib); Task.detached(priority: .utility) { _ = OverlayTimeline.engineStamp } }
+        .onAppear {
+            Analyzer.resumePending(lib: lib)
+            Task.detached(priority: .utility) { _ = OverlayTimeline.engineStamp }
+            if account.loggedIn { Task { await account.refresh() } }
+        }
         .onChange(of: phase) { _, p in
             if p == .background { MadeJob.sceneActive = false; MadeJob.stopAll(); Analyzer.pauseAll() }
             if p == .active {

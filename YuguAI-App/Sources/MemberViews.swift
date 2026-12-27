@@ -173,18 +173,248 @@ struct LegalView: View {
     }
 }
 
+enum AuthMode: String, CaseIterable, Identifiable {
+    case sms, password, register, reset
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .sms: return "短信登录"
+        case .password: return "密码登录"
+        case .register: return "注册账号"
+        case .reset: return "重置密码"
+        }
+    }
+    var scene: String {
+        switch self {
+        case .register: return "register"
+        case .reset: return "reset_password"
+        default: return "login"
+        }
+    }
+}
+
 struct LoginSheet: View {
     @EnvironmentObject var account: Account
     @Environment(\.dismiss) var dismiss
     var onDone: (() -> Void)? = nil
+    var initialMode: AuthMode = .sms
+    @State private var mode: AuthMode = .sms
     @State private var phone = ""
     @State private var code = ""
+    @State private var password = ""
+    @State private var confirm = ""
     @State private var agreed = false
     @State private var busy = false
+    @State private var sending = false
+    @State private var showPassword = false
     @State private var countdown = 0
     @State private var error: String?
+    @State private var notice: String?
     @FocusState private var focus: Int?
     private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack {
+                    if mode == .reset {
+                        Button { mode = .password; error = nil; notice = nil } label: {
+                            Image(systemName: "chevron.left").font(.system(size: 16, weight: .bold)).foregroundStyle(Color.sub).frame(width: 34, height: 34).background(Circle().fill(Color.field))
+                        }
+                    }
+                    Spacer()
+                    Button { dismiss() } label: { Image(systemName: "xmark").font(.system(size: 15, weight: .bold)).foregroundStyle(Color.sub).frame(width: 34, height: 34).background(Circle().fill(Color.field)) }
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(title).font(.system(size: 28, weight: .heavy))
+                    Text(subtitle).font(.system(size: 15)).foregroundStyle(Color.sub)
+                }
+                if mode != .reset {
+                    HStack(spacing: 6) {
+                        ForEach([AuthMode.sms, .password, .register], id: \.self) { m in
+                            Button { mode = m; error = nil; notice = nil } label: {
+                                Text(m.title).font(.system(size: 14.5, weight: .semibold))
+                                    .foregroundStyle(mode == m ? Color.ink : Color.sub)
+                                    .frame(maxWidth: .infinity).frame(height: 38)
+                                    .background(Capsule().fill(mode == m ? Color.lime : Color.field))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                VStack(spacing: 0) {
+                    HStack(spacing: 10) {
+                        Text("+86").font(.system(size: 17, weight: .semibold)).foregroundStyle(Color.sub)
+                        TextField("手机号", text: $phone).keyboardType(.numberPad).textContentType(.telephoneNumber).font(.system(size: 17)).focused($focus, equals: 0)
+                            .onChange(of: phone) { _, v in phone = String(v.filter(\.isNumber).prefix(11)) }
+                    }
+                    .padding(.horizontal, 16).frame(height: 56)
+                    Divider().padding(.leading, 16)
+                    if needsCode {
+                        HStack(spacing: 10) {
+                            TextField("6 位验证码", text: $code).keyboardType(.numberPad).textContentType(.oneTimeCode).font(.system(size: 17)).focused($focus, equals: 1)
+                                .onChange(of: code) { _, v in code = String(v.filter(\.isNumber).prefix(6)) }
+                            Button(countdown > 0 ? "\(countdown) 秒后重发" : "获取验证码") { sendCode() }
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(countdown > 0 || !Account.validPhone(phone) || sending ? Color.sub : Color.okGreen)
+                                .disabled(countdown > 0 || !Account.validPhone(phone) || sending || busy)
+                        }
+                        .padding(.horizontal, 16).frame(height: 56)
+                        Divider().padding(.leading, 16)
+                    }
+                    if needsPassword {
+                        HStack(spacing: 10) {
+                            passwordField(mode == .password ? "登录密码" : (mode == .reset ? "新密码" : "设置密码"), text: $password, placeholderTag: 2)
+                            Button { showPassword.toggle() } label: {
+                                Image(systemName: showPassword ? "eye.slash" : "eye").font(.system(size: 16)).foregroundStyle(Color.sub)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.horizontal, 16).frame(height: 56)
+                        if mode == .password {
+                            HStack {
+                                Spacer()
+                                Button("忘记密码？") { mode = .reset; password = ""; confirm = ""; code = ""; error = nil; notice = nil }
+                                    .font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Color.okGreen)
+                            }
+                            .padding(.horizontal, 16).padding(.vertical, 8)
+                        } else {
+                            Divider().padding(.leading, 16)
+                            HStack(spacing: 10) {
+                                passwordField("确认密码", text: $confirm, placeholderTag: 3)
+                            }
+                            .padding(.horizontal, 16).frame(height: 56)
+                        }
+                    }
+                }
+                .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.card))
+                if needsPassword && mode != .password {
+                    Text("密码 8–32 位，需同时包含字母和数字，不能包含手机号").font(.system(size: 12.5)).foregroundStyle(Color.sub)
+                }
+                if let error {
+                    Text(error).font(.system(size: 14.5)).foregroundStyle(.red)
+                } else if let notice {
+                    Text(notice).font(.system(size: 14.5)).foregroundStyle(Color.okGreen)
+                }
+                Button { submit() } label: {
+                    ZStack {
+                        if busy { ProgressView().tint(Color.ink) } else { Text(actionTitle).font(.system(size: 18, weight: .bold)) }
+                    }
+                    .foregroundStyle(Color.ink).frame(maxWidth: .infinity).frame(height: 56)
+                    .background(Capsule().fill(canSubmit ? Color.lime : Color.lime.opacity(0.4)))
+                }
+                .buttonStyle(.plain)
+                .disabled(!canSubmit || busy)
+                if mode != .reset {
+                    AgreementLine(agreed: $agreed)
+                }
+                Text(footer).font(.system(size: 13)).foregroundStyle(.tertiary)
+                Spacer(minLength: 0)
+            }
+            .padding(20)
+        }
+        .background(Color.group)
+        .onReceive(timer) { _ in if countdown > 0 { countdown -= 1 } }
+        .onAppear { mode = initialMode; focus = 0 }
+    }
+
+    private var title: String {
+        switch mode {
+        case .sms: return "登录 YuguAI"
+        case .password: return "密码登录"
+        case .register: return "注册 YuguAI"
+        case .reset: return "重置登录密码"
+        }
+    }
+    private var subtitle: String {
+        switch mode {
+        case .register: return "注册后自动登录，解锁球速、AI 动作分析和统计"
+        case .reset: return "通过短信验证码设置新密码"
+        default: return "登录后开通会员，查看球速、AI 动作分析和统计"
+        }
+    }
+    private var actionTitle: String {
+        switch mode {
+        case .sms, .password: return "登录"
+        case .register: return "注册并登录"
+        case .reset: return "确认重置"
+        }
+    }
+    private var footer: String {
+        switch mode {
+        case .sms: return "未注册的手机号验证后会自动创建账号"
+        case .password: return "未设置密码的账号请使用短信验证码登录"
+        case .register: return "注册成功后自动登录"
+        case .reset: return "重置成功后请用新密码登录"
+        }
+    }
+    private var needsCode: Bool { mode == .sms || mode == .register || mode == .reset }
+    private var needsPassword: Bool { mode == .password || mode == .register || mode == .reset }
+    private var canSubmit: Bool {
+        guard Account.validPhone(phone), (mode == .reset || agreed) else { return false }
+        switch mode {
+        case .sms: return code.count == 6
+        case .password: return !password.isEmpty
+        case .register, .reset:
+            return code.count == 6 && Account.passwordIssue(password, phone: phone) == nil && password == confirm
+        }
+    }
+    private func passwordField(_ placeholder: String, text: Binding<String>, placeholderTag: Int) -> some View {
+        Group {
+            if showPassword {
+                TextField(placeholder, text: text).textContentType(placeholderTag == 2 && (mode == .register || mode == .reset) ? .newPassword : .password)
+            } else {
+                SecureField(placeholder, text: text).textContentType(placeholderTag == 2 && (mode == .register || mode == .reset) ? .newPassword : .password)
+            }
+        }
+        .font(.system(size: 17)).focused($focus, equals: placeholderTag)
+    }
+
+    func sendCode() {
+        error = nil; sending = true
+        let scene = mode.scene
+        Task {
+            do {
+                countdown = try await account.sendCode(phone, scene: scene)
+                focus = 1
+            } catch { self.error = error.localizedDescription }
+            sending = false
+        }
+    }
+    func submit() {
+        error = nil; notice = nil; busy = true
+        Task {
+            do {
+                switch mode {
+                case .sms: try await account.loginSMS(phone: phone, code: code)
+                case .password: try await account.loginPassword(phone: phone, password: password)
+                case .register: try await account.register(phone: phone, code: code, password: password, confirmPassword: confirm)
+                case .reset: try await account.resetPassword(phone: phone, code: code, newPassword: password, confirmPassword: confirm)
+                }
+                busy = false
+                if mode != .reset {
+                    dismiss()
+                    onDone?()
+                } else {
+                    mode = .password
+                    password = ""
+                    confirm = ""
+                    notice = "密码已重置，请用新密码登录"
+                }
+            } catch { self.error = error.localizedDescription; busy = false }
+        }
+    }
+}
+
+struct ChangePasswordSheet: View {
+    @EnvironmentObject var account: Account
+    @Environment(\.dismiss) var dismiss
+    @State private var oldPassword = ""
+    @State private var newPassword = ""
+    @State private var confirm = ""
+    @State private var busy = false
+    @State private var error: String?
+    @State private var done = false
+    @FocusState private var focus: Int?
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack {
@@ -192,61 +422,48 @@ struct LoginSheet: View {
                 Button { dismiss() } label: { Image(systemName: "xmark").font(.system(size: 15, weight: .bold)).foregroundStyle(Color.sub).frame(width: 34, height: 34).background(Circle().fill(Color.field)) }
             }
             VStack(alignment: .leading, spacing: 6) {
-                Text("登录 YuguAI").font(.system(size: 28, weight: .heavy))
-                Text("登录后开通会员，查看球速、AI 动作分析和统计").font(.system(size: 15)).foregroundStyle(Color.sub)
+                Text(account.hasPassword ? "修改登录密码" : "设置登录密码").font(.system(size: 26, weight: .heavy))
+                Text(account.hasPassword ? "修改后其他设备需要重新登录" : "当前账号通过短信登录，设置密码后也可使用密码登录")
+                    .font(.system(size: 14.5)).foregroundStyle(Color.sub)
             }
             VStack(spacing: 0) {
-                HStack(spacing: 10) {
-                    Text("+86").font(.system(size: 17, weight: .semibold)).foregroundStyle(Color.sub)
-                    TextField("手机号", text: $phone).keyboardType(.numberPad).textContentType(.telephoneNumber).font(.system(size: 17)).focused($focus, equals: 0)
-                        .onChange(of: phone) { _, v in phone = String(v.filter(\.isNumber).prefix(11)) }
+                if account.hasPassword {
+                    SecureField("原密码", text: $oldPassword).textContentType(.password).font(.system(size: 17)).focused($focus, equals: 0)
+                        .padding(.horizontal, 16).frame(height: 56)
+                    Divider().padding(.leading, 16)
                 }
-                .padding(.horizontal, 16).frame(height: 56)
+                SecureField("新密码（8–32 位含字母数字）", text: $newPassword).textContentType(.newPassword).font(.system(size: 17)).focused($focus, equals: 1)
+                    .padding(.horizontal, 16).frame(height: 56)
                 Divider().padding(.leading, 16)
-                HStack(spacing: 10) {
-                    TextField("6 位验证码", text: $code).keyboardType(.numberPad).textContentType(.oneTimeCode).font(.system(size: 17)).focused($focus, equals: 1)
-                        .onChange(of: code) { _, v in code = String(v.filter(\.isNumber).prefix(6)) }
-                    Button(countdown > 0 ? "\(countdown) 秒后重发" : "获取验证码") { send() }
-                        .font(.system(size: 15, weight: .semibold)).foregroundStyle(countdown > 0 || !Account.validPhone(phone) ? Color.sub : Color.okGreen)
-                        .disabled(countdown > 0 || !Account.validPhone(phone) || busy)
-                }
-                .padding(.horizontal, 16).frame(height: 56)
+                SecureField("确认新密码", text: $confirm).textContentType(.newPassword).font(.system(size: 17)).focused($focus, equals: 2)
+                    .padding(.horizontal, 16).frame(height: 56)
             }
             .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.card))
             if let error { Text(error).font(.system(size: 14.5)).foregroundStyle(.red) }
-            Button { login() } label: {
+            Button { save() } label: {
                 ZStack {
-                    if busy { ProgressView().tint(Color.ink) } else { Text("登录").font(.system(size: 18, weight: .bold)) }
+                    if busy { ProgressView().tint(Color.ink) } else { Text("保存密码").font(.system(size: 18, weight: .bold)) }
                 }
-                .foregroundStyle(Color.ink).frame(maxWidth: .infinity).frame(height: 56).background(Capsule().fill(canLogin ? Color.lime : Color.lime.opacity(0.4)))
+                .foregroundStyle(Color.ink).frame(maxWidth: .infinity).frame(height: 56).background(Capsule().fill(canSave ? Color.lime : Color.lime.opacity(0.4)))
             }
-            .buttonStyle(.plain)
-            .disabled(!canLogin || busy)
-            AgreementLine(agreed: $agreed)
-            Text("未注册的手机号验证后会自动创建账号").font(.system(size: 13)).foregroundStyle(.tertiary)
+            .buttonStyle(.plain).disabled(!canSave || busy)
             Spacer(minLength: 0)
         }
         .padding(20)
         .background(Color.group)
-        .onReceive(timer) { _ in if countdown > 0 { countdown -= 1 } }
-        .onAppear { focus = 0 }
+        .alert("密码已更新", isPresented: $done) { Button("完成") { dismiss() } }
+        .onAppear { focus = account.hasPassword ? 0 : 1 }
     }
-    var canLogin: Bool { Account.validPhone(phone) && code.count == 6 && agreed }
-    func send() {
-        error = nil; busy = true
-        Task {
-            do { try await account.sendCode(phone); countdown = 60; focus = 1 } catch { self.error = error.localizedDescription }
-            busy = false
-        }
+    private var canSave: Bool {
+        Account.passwordIssue(newPassword, phone: account.profile?.phone ?? "") == nil && newPassword == confirm && (!account.hasPassword || !oldPassword.isEmpty)
     }
-    func login() {
+    func save() {
         error = nil; busy = true
         Task {
             do {
-                try await account.login(phone, code: code)
+                try await account.changePassword(old: account.hasPassword ? oldPassword : nil, new: newPassword, confirm: confirm)
                 busy = false
-                dismiss()
-                onDone?()
+                done = true
             } catch { self.error = error.localizedDescription; busy = false }
         }
     }

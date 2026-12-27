@@ -9,6 +9,7 @@ struct MeTab: View {
     @State var center = false
     @State var confirmLogout = false
     @State var confirmDelete = false
+    @State var changePassword = false
     @State var doc: LegalDoc?
     @State var deleteError: String?
     var body: some View {
@@ -62,11 +63,15 @@ struct MeTab: View {
                     LabeledContent("版本", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
                 }
                 if account.loggedIn {
+                    Section("账号安全") {
+                        Button(account.hasPassword ? "修改登录密码" : "设置登录密码") { changePassword = true }
+                            .foregroundStyle(.primary)
+                    }
                     Section {
                         Button("退出登录") { confirmLogout = true }.frame(maxWidth: .infinity).foregroundStyle(.red)
                     }
                     Section {
-                        Button("注销账号") { confirmDelete = true }.frame(maxWidth: .infinity).foregroundStyle(Color.sub)
+                        Button("清除本机登录状态") { confirmDelete = true }.frame(maxWidth: .infinity).foregroundStyle(Color.sub)
                     } footer: { if let deleteError { Text(deleteError).foregroundStyle(.red) } }
                 }
             }
@@ -74,13 +79,14 @@ struct MeTab: View {
             .fullScreenCover(isPresented: $tutorial) { IntroView { tutorial = false } }
             .sheet(isPresented: $login) { LoginSheet().environmentObject(account) }
             .sheet(isPresented: $center) { PaywallSheet().environmentObject(account) }
+            .sheet(isPresented: $changePassword) { ChangePasswordSheet().environmentObject(account) }
             .sheet(item: $doc) { d in LegalView(doc: d) }
             .confirmationDialog("退出登录？", isPresented: $confirmLogout, titleVisibility: .visible) {
                 Button("退出登录", role: .destructive) { Task { await account.logout() } }
             } message: { Text("退出后球速、AI 动作分析和统计会锁上，视频仍保留在手机上。") }
-            .confirmationDialog("注销账号？", isPresented: $confirmDelete, titleVisibility: .visible) {
-                Button("注销账号", role: .destructive) { Task { do { try await account.deleteAccount(); deleteError = nil } catch { deleteError = error.localizedDescription } } }
-            } message: { Text("注销后账号和会员权益会被删除且无法恢复。手机上的视频不受影响。") }
+            .confirmationDialog("清除本机登录状态？", isPresented: $confirmDelete, titleVisibility: .visible) {
+                Button("清除登录状态", role: .destructive) { Task { do { try await account.deleteAccount(); deleteError = nil } catch { deleteError = error.localizedDescription } } }
+            } message: { Text("服务端暂未提供注销账号接口，此处会退出登录并清除本机账号信息；手机上的视频不受影响。") }
         }
     }
     var memberLine: String {
