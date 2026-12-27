@@ -209,7 +209,7 @@ enum Keychain {
     @Published private(set) var refreshToken: String?
     @Published var paywall: MemberBenefit?
     @Published var loginShown = false
-    private static let profileKey = "account.profile"
+    nonisolated private static let profileKey = "account.profile"
 
     var loggedIn: Bool { token != nil && profile != nil }
     var isMember: Bool { guard loggedIn, let u = profile?.memberUntil else { return false }; return u > Date() }
@@ -702,7 +702,7 @@ extension Account {
     private func uploadToQiniu(uploadURL: String, token: String, key: String?, fileData: Data, filename: String, contentType: String) async throws {
         guard let url = URL(string: uploadURL) else { throw AccountError(message: "上传地址无效") }
         let boundary = "Boundary-\(UUID().uuidString)"
-        let rawName = key?.lastPathComponent ?? filename
+        let rawName = key?.split(separator: "/").last.map(String.init) ?? filename
         let safeName = rawName.filter { guard let v = $0.unicodeScalars.first?.value else { return false }; return v >= 0x20 && v < 0x7F && $0 != "\"" }
             .replacingOccurrences(of: "\r", with: "").replacingOccurrences(of: "\n", with: "")
         let uploadName = safeName.isEmpty ? "upload.bin" : safeName

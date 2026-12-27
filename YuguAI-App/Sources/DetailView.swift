@@ -496,7 +496,7 @@ struct CloudVideoSheet: View {
                                                 Button("复制链接") { UIPasteboard.general.string = url; notice = "分享链接已复制" }.foregroundStyle(Color.okGreen)
                                                 ShareLink(item: url) { Text("发送") }.foregroundStyle(Color.okGreen)
                                                 if s.status == "active" {
-                                                    Button("撤销", role: .destructive) { Task { await revoke(s.share_id) } }.foregroundStyle(.red)
+                                                    Button("撤销", role: .destructive) { revoke(s.share_id) }.foregroundStyle(.red)
                                                 }
                                             }
                                             .font(.system(size: 14, weight: .semibold))
@@ -520,7 +520,7 @@ struct CloudVideoSheet: View {
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("完成") { dismiss() } } }
             .fullScreenCover(item: $playItem) { AVPlayerViewControllerRep(url: $0.url) }
             .confirmationDialog("删除云端视频？", isPresented: $confirmDelete, titleVisibility: .visible) {
-                Button("删除", role: .destructive) { Task { await deleteCloud() } }
+                Button("删除", role: .destructive) { deleteCloud() }
                 Button("取消", role: .cancel) {}
             } message: { Text("同时会撤销该视频的所有分享链接；手机本地视频不受影响。") }
             .task { if videoID != nil { await loadShares() } }
