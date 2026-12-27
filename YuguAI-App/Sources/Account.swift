@@ -607,7 +607,7 @@ extension Account {
             "filename": filename, "size": size, "ext": ext, "content_type": mime
         ], auth: true)
         let data = try Data(contentsOf: url)
-        try await uploadToQiniu(uploadURL: ticket.upload_url, token: ticket.token, fileData: data, filename: filename, contentType: mime)
+        try await uploadToQiniu(uploadURL: ticket.upload_url, token: ticket.token, key: ticket.save_key, fileData: data, filename: filename, contentType: mime)
         try await waitForVideoReady(ticket.video_id)
         return ticket.video_id
     }
@@ -650,7 +650,7 @@ extension Account {
         let ticket = try await send(ImageUploadTicket.self, "comments/images/upload-ticket", method: "POST", body: [
             "filename": filename, "size": data.count, "ext": ext, "content_type": contentType
         ], auth: true)
-        try await uploadToQiniu(uploadURL: ticket.upload_url, token: ticket.token, fileData: data, filename: filename, contentType: contentType)
+        try await uploadToQiniu(uploadURL: ticket.upload_url, token: ticket.token, key: ticket.save_key, fileData: data, filename: filename, contentType: contentType)
         try await Task.sleep(nanoseconds: 400_000_000)
         return ticket.image_id
     }
@@ -699,10 +699,13 @@ extension Account {
         throw AccountError(message: "视频还在处理中，请稍后在云端视频列表查看")
     }
 
-    private func uploadToQiniu(uploadURL: String, token: String, fileData: Data, filename: String, contentType: String) async throws {
+    private func uploadToQiniu(uploadURL: String, token: String, key: String?, fileData: Data, filename: String, contentType: String) async throws {
         guard let url = URL(string: uploadURL) else { throw AccountError(message: "上传地址无效") }
         let boundary = "Boundary-\(UUID().uuidString)"
-        let safeName = filename.replacingOccurrences(of: "\"", with: "")
+        let rawName = key?.lastPathComponent ?? filename
+        let safeName = rawName.filter { guard let v = $0.unicodeScalars.first?.value else { return false }; return v >= 0x20 && v < 0x7F && $0 != "\"" }
+            .replacingOccurrences(of: "\r", with: "").replacingOccurrences(of: "\n", with: "")
+        let uploadName = safeName.isEmpty ? "upload.bin" : safeName
         var body = Data()
         func field(_ name: String, _ value: String) {
             body.append("--\(boundary)\r\n".data(using: .utf8)!)
@@ -710,9 +713,10 @@ extension Account {
             body.append(value.data(using: .utf8)!)
             body.append("\r\n".data(using: .utf8)!)
         }
+        if let key, !key.isEmpty { field("key", key) }
         field("token", token)
         body.append("--\(boundary)\r\n".data(using: .utf8)!)
-        body.append("Content-Disposition: form-data; name=\"file\"; filename=\"\(safeName)\"\r\n".data(using: .utf8)!)
+        body.append("Content-Disposition: form-data; name=\"file\"; filename=\"\(uploadName)\"\r\n".data(using: .utf8)!)
         body.append("Content-Type: \(contentType)\r\n\r\n".data(using: .utf8)!)
         body.append(fileData)
         body.append("\r\n--\(boundary)--\r\n".data(using: .utf8)!)
@@ -722,15 +726,29 @@ extension Account {
         req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         req.httpBody = body
         do {
-            let (_, resp) = try await URLSession.shared.data(for: req)
-            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-                throw AccountError(message: "上传失败，请稍后重试")
+            let (respData, resp) = try await URLSession.shared.data(for: req)
+            guard let http = resp as? HTTPURLResponse else { throw AccountError(message: "上传失败，请检查网络后重试") }
+            if !(200..<300).contains(http.statusCode) {
+                let text = String(data: respData, encoding: .utf8) ?? ""
+                throw AccountError(code: "QINIU_HTTP_\(http.statusCode)", message: qiniuMessage(status: http.statusCode, body: text))
             }
         } catch let e as AccountError {
             throw e
         } catch {
             throw AccountError(message: "上传失败，请检查网络后重试")
         }
+    }
+
+    private func qiniuMessage(status: Int, body: String) -> String {
+        if let obj = try? JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any],
+           let err = (obj["error"] as? String) ?? (obj["msg"] as? String) ?? (obj["message"] as? String), !err.isEmpty {
+            let lower = err.lowercased()
+            if lower.contains("bad token") || lower.contains("expired") { return "上传凭证已过期，请重新上传" }
+            if lower.contains("key") { return "上传文件标识不匹配：\(err)" }
+            if lower.contains("callback") { return "服务端回调失败：\(err)" }
+            return "上传失败：\(err)"
+        }
+        return "上传失败（HTTP \(status)），请稍后重试"
     }
 }
 
