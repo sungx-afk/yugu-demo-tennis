@@ -7,20 +7,22 @@ struct MemberProfile: Codable, Equatable {
     var phone: String
     var nickname: String
     var memberUntil: Date?
+    var isVip: Bool?
     var plan: MemberPlan?
     var autoRenew = false
     var hasPassword = true
     var status = "active"
 
     private enum CodingKeys: String, CodingKey {
-        case userID, phone, nickname, memberUntil, plan, autoRenew, hasPassword, status
+        case userID, phone, nickname, memberUntil, isVip, plan, autoRenew, hasPassword, status
     }
 
-    init(userID: String, phone: String, nickname: String, memberUntil: Date?, plan: MemberPlan?, autoRenew: Bool = false, hasPassword: Bool = true, status: String = "active") {
+    init(userID: String, phone: String, nickname: String, memberUntil: Date?, isVip: Bool? = nil, plan: MemberPlan?, autoRenew: Bool = false, hasPassword: Bool = true, status: String = "active") {
         self.userID = userID
         self.phone = phone
         self.nickname = nickname
         self.memberUntil = memberUntil
+        self.isVip = isVip
         self.plan = plan
         self.autoRenew = autoRenew
         self.hasPassword = hasPassword
@@ -33,6 +35,7 @@ struct MemberProfile: Codable, Equatable {
         phone = try c.decode(String.self, forKey: .phone)
         nickname = try c.decode(String.self, forKey: .nickname)
         memberUntil = try c.decodeIfPresent(Date.self, forKey: .memberUntil)
+        isVip = try c.decodeIfPresent(Bool.self, forKey: .isVip)
         plan = try c.decodeIfPresent(MemberPlan.self, forKey: .plan)
         autoRenew = try c.decodeIfPresent(Bool.self, forKey: .autoRenew) ?? false
         hasPassword = try c.decodeIfPresent(Bool.self, forKey: .hasPassword) ?? true
@@ -145,6 +148,21 @@ private struct ServerUser: Decodable {
     let status: String?
     let created_at: String?
     let last_login_at: String?
+    let is_vip: Bool?
+    let vip_expire_at: String?
+
+    var vipExpireDate: Date? { parseISODate(vip_expire_at) }
+}
+
+private func parseISODate(_ raw: String?) -> Date? {
+    guard let raw, !raw.isEmpty else { return nil }
+    let f = ISO8601DateFormatter()
+    f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    if let d = f.date(from: raw) { return d }
+    f.formatOptions = [.withInternetDateTime]
+    if let d = f.date(from: raw) { return d }
+    f.formatOptions = [.withFullDate, .withTime, .withColonSeparatorInTime]
+    return f.date(from: raw)
 }
 
 private struct ServerToken: Codable {
@@ -213,7 +231,7 @@ enum Keychain {
 
     var hasStoredToken: Bool { token != nil }
     var loggedIn: Bool { token != nil && profile != nil }
-    var isMember: Bool { guard loggedIn, let u = profile?.memberUntil else { return false }; return u > Date() }
+    var isMember: Bool { guard loggedIn, let p = profile else { return false }; return Self.vipActive(p) }
     var hasPassword: Bool { profile?.hasPassword ?? true }
 
     init() {
@@ -223,8 +241,14 @@ enum Keychain {
     }
 
     nonisolated static var memberNow: Bool {
-        guard let u = storedProfile()?.memberUntil else { return false }
-        return u > Date()
+        guard let p = storedProfile() else { return false }
+        return vipActive(p)
+    }
+    /// 服务端 is_vip 为权威开关，vip_expire_at 控制到期；老数据无 is_vip 时回退到期时间判断。
+    nonisolated static func vipActive(_ p: MemberProfile) -> Bool {
+        if let isVip = p.isVip, !isVip { return false }
+        if let u = p.memberUntil { return u > Date() }
+        return p.isVip ?? false
     }
     nonisolated static func storedProfile() -> MemberProfile? {
         guard let d = UserDefaults.standard.data(forKey: profileKey) else { return nil }
@@ -333,24 +357,24 @@ enum Keychain {
         await logout()
     }
 
-    // MARK: - 会员（本地状态，服务端尚无会员接口）
+    // MARK: - 会员（服务端 is_vip / vip_expire_at 为权威状态）
 
     func purchase(_ plan: MemberPlan) async throws {
-        guard let t = token else { throw AccountError(message: "请先登录") }
+        guard token != nil else { throw AccountError(message: "请先登录") }
         try await Task.sleep(nanoseconds: 700_000_000)
         guard var p = profile else { throw AccountError(message: "请先登录") }
         let base = max(p.memberUntil ?? Date(), Date())
         p.memberUntil = Calendar.current.date(byAdding: .month, value: plan.months, to: base)
+        p.isVip = true
         p.plan = plan
         store(p)
-        _ = t
     }
 
+    /// 从服务端重新拉取会员状态（is_vip / vip_expire_at）。
     func restore() async throws {
         guard token != nil else { throw AccountError(message: "请先登录") }
-        try await Task.sleep(nanoseconds: 500_000_000)
-        guard let p = profile else { throw AccountError(message: "请先登录") }
-        store(p)
+        let u = try await send(ServerUser.self, "users/me", auth: true)
+        store(makeProfile(u))
     }
 
     func unlock(_ b: MemberBenefit) -> Bool {
@@ -369,13 +393,20 @@ enum Keychain {
     private func makeProfile(_ user: ServerUser, fullPhone: String? = nil) -> MemberProfile {
         let display = fullPhone.map { Self.masked(Self.normalizePhone($0)) } ?? user.phone_masked
         let saved = MembershipStore.load(userID: user.user_id)
+        let serverExpire = user.vipExpireDate
+        let hasServerVip = user.is_vip != nil || user.vip_expire_at != nil
+        // 服务端下发了会员字段时以服务端为准（含撤销本地缓存）；旧接口未下发才回退本地记录。
+        let isVip = user.is_vip ?? (serverExpire.map { $0 > Date() } ?? (hasServerVip ? false : saved?.isVip))
+        let memberUntil = serverExpire ?? (hasServerVip ? nil : saved?.memberUntil)
+        let active = isVip == true
         return MemberProfile(
             userID: user.user_id,
             phone: display,
             nickname: "球友" + display.suffix(4),
-            memberUntil: saved?.memberUntil,
-            plan: saved?.plan,
-            autoRenew: saved?.autoRenew ?? false,
+            memberUntil: memberUntil,
+            isVip: isVip,
+            plan: active ? saved?.plan : nil,
+            autoRenew: active ? (saved?.autoRenew ?? false) : false,
             hasPassword: user.has_password,
             status: user.status ?? "active"
         )

@@ -91,8 +91,10 @@ struct MeTab: View {
     }
     var memberLine: String {
         guard account.loggedIn else { return "登录后开通，解锁球速、AI 动作分析和统计" }
-        guard account.isMember, let u = account.profile?.memberUntil else { return "未开通 · 点此开通" }
-        return "\(account.profile?.plan?.title ?? "会员") · \(u.formatted(date: .numeric, time: .omitted)) 到期"
+        guard account.isMember else { return "未开通 · 点此开通" }
+        let title = account.profile?.plan?.title ?? "会员"
+        guard let u = account.profile?.memberUntil else { return "\(title) · 长期有效" }
+        return "\(title) · \(u.formatted(date: .numeric, time: .omitted)) 到期"
     }
     var accountCard: some View {
         Button { if account.loggedIn { center = true } else { login = true } } label: {
