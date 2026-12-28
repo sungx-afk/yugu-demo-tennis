@@ -29,6 +29,7 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleDisplayName: YuguAI
+        ITSAppUsesNonExemptEncryption: false
         UILaunchScreen: {}
         NSCameraUsageDescription: 用相机看球场，实时给出步伐提示。
         NSPhotoLibraryAddUsageDescription: 把录下的训练视频保存到相册。
