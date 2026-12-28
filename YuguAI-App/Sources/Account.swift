@@ -1,5 +1,4 @@
 import Foundation
-import QiniuSDK
 import Security
 import SwiftUI
 
@@ -718,7 +717,7 @@ extension Account {
     // MARK: 七牛直传
 
     private func waitForVideoReady(_ videoID: String) async throws {
-        for _ in 0..<20 {
+        for _ in 0..<40 {
             let v = try await cloudVideo(videoID)
             if v.status == "ready" { return }
             if v.status == "expired" { throw AccountError(message: "上传已过期，请重试") }
@@ -732,7 +731,7 @@ extension Account {
         let saveKey: String?
     }
 
-    /// 七牛上传凭证格式为 `<AK>:<urlsafe_base64(putPolicy)>`，putPolicy 未签名，可本地解析出 scope/saveKey。
+    /// 七牛上传凭证格式为 `<AK>:<签名>:<urlsafe_base64(putPolicy)>`，putPolicy 未签名，可本地解析出 scope/saveKey。
     private static func qiniuPutPolicy(_ token: String) -> QiniuPutPolicy? {
         guard let encoded = token.split(separator: ":").last, encoded.count > 8 else { return nil }
         var base64 = encoded.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
@@ -741,19 +740,8 @@ extension Account {
         return try? JSONDecoder().decode(QiniuPutPolicy.self, from: data)
     }
 
-    private static let qiniuManager: QNUploadManager = {
-        let config = QNConfiguration.buildV2 { b in
-            let autoZone = QNAutoZone()
-            autoZone.setDefaultZones([QNFixedZone.create(withRegionId: "z0")])
-            b?.useHttps = true
-            b?.setValue(autoZone, forKey: "zone")
-            b?.timeoutInterval = 120
-            b?.useConcurrentResumeUpload = true
-            b?.concurrentTaskCount = 2
-        }
-        return QNUploadManager(configuration: config)
-    }()
-
+    /// 按服务端接口文档直传七牛：`POST upload_url`，表单仅含 `token`、与 scope 一致的 `key` 和 `file`。
+    /// 服务端 putPolicy 已绑定固定 saveKey 与 callbackBody（含 x:video_id / x:user_id），客户端不应附加自定义变量。
     private func uploadToQiniu(
         uploadURL: String,
         token: String,
@@ -764,63 +752,122 @@ extension Account {
         contentType: String
     ) async throws {
         guard filePath != nil || fileData != nil else { throw AccountError(message: "上传文件为空") }
+        guard let url = URL(string: uploadURL), url.scheme == "https" else {
+            throw AccountError(message: "七牛上传地址无效")
+        }
         let policy = Self.qiniuPutPolicy(token)
         let scopeKey: String? = {
             guard let scope = policy?.scope, let i = scope.firstIndex(of: ":") else { return nil }
             let k = String(scope[scope.index(after: i)...])
             return k.isEmpty || k.hasSuffix("*") || k.contains("$(") ? nil : k
         }()
-        // scope 固定 key 时按 scope 原样传入；否则传 nil，由七牛按 putPolicy.saveKey 生成，避免 key 与 scope 冲突。
+        // scope 为 bucket:saveKey 时，表单 key 必须与 scope 完全一致；否则省略 key，由服务端 saveKey 决定。
         let formKey = scopeKey ?? (key?.contains("$(") == true ? nil : key)
         let baseName = (formKey ?? key)?.split(separator: "/").last.map(String.init) ?? filename
-        let safeName = baseName.filter { guard let v = $0.unicodeScalars.first?.value else { return false }; return v >= 0x20 && v < 0x7F && $0 != "\"" }
-        let stem = safeName.isEmpty ? "upload" : (safeName as NSString).deletingPathExtension
-        let option = QNUploadOption(
-            mime: contentType,
-            progressHandler: nil,
-            params: ["x:name": stem],
-            checkCrc: false,
-            cancellationSignal: nil
-        )
-        let manager = Self.qiniuManager
-        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
-            let complete: QNUpCompletionHandler = { info, _, _ in
-                guard let info else {
-                    cont.resume(throwing: AccountError(message: "上传失败，请检查网络后重试"))
-                    return
+        let safeName = baseName.filter {
+            guard let v = $0.unicodeScalars.first?.value else { return false }
+            return v >= 0x20 && v < 0x7F && $0 != "\"" && $0 != "\\"
+        }
+        let uploadName = safeName.isEmpty ? "upload.bin" : safeName
+
+        let fileSize: Int
+        if let filePath {
+            fileSize = (try? FileManager.default.attributesOfItem(atPath: filePath)[.size] as? Int) ?? 0
+        } else {
+            fileSize = fileData?.count ?? 0
+        }
+        guard fileSize > 0 else { throw AccountError(message: "上传文件为空或无法读取") }
+
+        let boundary = "Boundary-\(UUID().uuidString)"
+        var prefix = Data()
+        func field(_ name: String, _ value: String) {
+            prefix.append("--\(boundary)\r\n".data(using: .utf8)!)
+            prefix.append("Content-Disposition: form-data; name=\"\(name)\"\r\n\r\n".data(using: .utf8)!)
+            prefix.append(value.data(using: .utf8)!)
+            prefix.append("\r\n".data(using: .utf8)!)
+        }
+        field("token", token)
+        if let formKey, !formKey.isEmpty { field("key", formKey) }
+        prefix.append("--\(boundary)\r\n".data(using: .utf8)!)
+        prefix.append("Content-Disposition: form-data; name=\"file\"; filename=\"\(uploadName)\"\r\n".data(using: .utf8)!)
+        prefix.append("Content-Type: \(contentType)\r\n\r\n".data(using: .utf8)!)
+        let footer = "\r\n--\(boundary)--\r\n".data(using: .utf8)!
+
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 300
+        req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        req.setValue("\(prefix.count + fileSize + footer.count)", forHTTPHeaderField: "Content-Length")
+
+        let data: Data
+        let status: Int
+        let reqID: String?
+        do {
+            if let fileData {
+                var body = prefix
+                body.append(fileData)
+                body.append(footer)
+                req.httpBody = body
+            } else if let filePath {
+                // 视频可达 500MB，拼成临时 multipart 文件后以流方式上传，避免整段读入内存。
+                let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("qiniu-upload-\(UUID().uuidString).bin")
+                FileManager.default.createFile(atPath: tmp.path, contents: nil)
+                defer { try? FileManager.default.removeItem(at: tmp) }
+                let out = try FileHandle(forWritingTo: tmp)
+                defer { try? out.close() }
+                try out.write(contentsOf: prefix)
+                let input = try FileHandle(forReadingFrom: URL(fileURLWithPath: filePath))
+                defer { try? input.close() }
+                while true {
+                    guard let chunk = try input.read(upToCount: 1024 * 1024), !chunk.isEmpty else { break }
+                    try out.write(contentsOf: chunk)
                 }
-                if info.isOK {
-                    cont.resume()
-                } else {
-                    let status = Int(info.statusCode)
-                    let body = info.message ?? (info.responseDictionary?["error"] as? String) ?? info.error?.localizedDescription ?? ""
-                    cont.resume(throwing: AccountError(
-                        code: "QINIU_HTTP_\(status)",
-                        message: Self.qiniuMessage(status: status, body: body, scope: policy?.scope, formKey: formKey)
-                    ))
+                try out.write(contentsOf: footer)
+                try out.close()
+                guard let stream = InputStream(fileAtPath: tmp.path) else {
+                    throw AccountError(message: "上传文件无法读取")
                 }
+                req.httpBodyStream = stream
             }
-            if let filePath {
-                manager.putFile(filePath, key: formKey, token: token, complete: complete, option: option)
-            } else if let fileData {
-                manager.put(fileData, key: formKey, token: token, complete: complete, option: option)
-            }
+            let result = try await URLSession.shared.data(for: req)
+            data = result.0
+            let resp = result.1 as? HTTPURLResponse
+            status = resp?.statusCode ?? 0
+            reqID = resp?.value(forHTTPHeaderField: "X-Reqid")
+        } catch let e as AccountError {
+            throw e
+        } catch {
+            throw AccountError(message: "上传失败，请检查网络后重试")
+        }
+        guard (200..<300).contains(status) else {
+            let body = String(data: data, encoding: .utf8) ?? ""
+            throw AccountError(
+                code: "QINIU_HTTP_\(status)",
+                message: Self.qiniuMessage(status: status, body: body, reqID: reqID, scope: policy?.scope, formKey: formKey)
+            )
         }
     }
 
-    private nonisolated static func qiniuMessage(status: Int, body: String, scope: String? = nil, formKey: String? = nil) -> String {
+    private nonisolated static func qiniuMessage(status: Int, body: String, reqID: String? = nil, scope: String? = nil, formKey: String? = nil) -> String {
         var err = body.trimmingCharacters(in: .whitespacesAndNewlines)
         if let obj = try? JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any],
            let msg = (obj["error"] as? String) ?? (obj["msg"] as? String) ?? (obj["message"] as? String), !msg.isEmpty {
             err = msg
         }
+        if err.count > 300 { err = String(err.prefix(300)) }
         let lower = err.lowercased()
-        if lower.contains("bad token") || lower.contains("expired") || lower.contains("token") { return "上传凭证已过期或无效，请重新上传（\(err)）" }
-        if lower.contains("key") || lower.contains("scope") {
-            return "上传文件标识不匹配（key=\(formKey ?? "由凭证生成")，scope=\(scope ?? "未知")）：\(err)"
+        let suffix = reqID.map { "（X-Reqid: \($0)）" } ?? ""
+        if lower.contains("bad token") || lower.contains("expired") || lower.contains("token") {
+            return "上传凭证已过期或无效，请重新上传（HTTP \(status)）：\(err)\(suffix)"
         }
-        if lower.contains("callback") { return "服务端回调失败：\(err)" }
-        return err.isEmpty ? "上传失败（HTTP \(status)），请稍后重试" : "上传失败：\(err)"
+        if lower.contains("incorrect region") {
+            return "上传域名与空间区域不符（HTTP \(status)）：\(err)\(suffix)"
+        }
+        if lower.contains("key") || lower.contains("scope") {
+            return "上传文件标识不匹配（HTTP \(status)，key=\(formKey ?? "由凭证生成")，scope=\(scope ?? "未知")）：\(err)\(suffix)"
+        }
+        if lower.contains("callback") { return "服务端回调失败（HTTP \(status)）：\(err)\(suffix)" }
+        return err.isEmpty ? "上传失败（HTTP \(status)），请稍后重试\(suffix)" : "上传失败（HTTP \(status)）：\(err)\(suffix)"
     }
 }
 
