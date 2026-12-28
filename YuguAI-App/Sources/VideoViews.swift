@@ -546,6 +546,21 @@ struct AVPlayerViewControllerRep: UIViewControllerRepresentable {
     static func dismantleUIViewController(_ c: AVPlayerViewController, coordinator: ()) { c.player?.pause(); c.player = nil }
 }
 
+struct CloudVideoPlayer: View {
+    let url: URL
+    let close: () -> Void
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Color.black.ignoresSafeArea()
+            AVPlayerViewControllerRep(url: url).ignoresSafeArea()
+            Button(action: close) {
+                Image(systemName: "xmark").font(.system(size: 17, weight: .bold)).foregroundStyle(.white).frame(width: 44, height: 44).glass(22, dark: true)
+            }
+            .padding(.leading, 16).padding(.top, 8)
+        }
+    }
+}
+
 struct RingFill: View {
     let target: Double
     @State private var v = 0.0

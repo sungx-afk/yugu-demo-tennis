@@ -518,7 +518,7 @@ struct CloudVideoSheet: View {
             .background(Color.group)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("完成") { dismiss() } } }
-            .fullScreenCover(item: $playItem) { AVPlayerViewControllerRep(url: $0.url) }
+            .fullScreenCover(item: $playItem) { item in CloudVideoPlayer(url: item.url) { playItem = nil } }
             .confirmationDialog("删除云端视频？", isPresented: $confirmDelete, titleVisibility: .visible) {
                 Button("删除", role: .destructive) { deleteCloud() }
                 Button("取消", role: .cancel) {}
