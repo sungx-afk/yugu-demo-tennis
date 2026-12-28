@@ -624,12 +624,35 @@ struct CloudLikeResult: Decodable {
 extension Account {
     // FR-10 视频存储与分享
 
+    /// 仅保留 ASCII 文件名：服务端会把 filename 拼进七牛 saveKey，中文/空格/特殊字符会导致七牛回调 JSON 与验签异常。
+    private static func safeUploadFilename(_ raw: String, ext: String, fallback: String = "video") -> String {
+        let lowerExt = ext.lowercased()
+        let stem = (raw as NSString).deletingPathExtension
+        var out = ""
+        var lastSep = false
+        for c in stem.unicodeScalars {
+            let v = c.value
+            let ok = (v >= 0x41 && v <= 0x5A) || (v >= 0x61 && v <= 0x7A) || (v >= 0x30 && v <= 0x39) || c == "-" || c == "_"
+            if ok {
+                out.unicodeScalars.append(c)
+                lastSep = false
+            } else if !lastSep {
+                out.append("_")
+                lastSep = true
+            }
+            if out.count >= 80 { break }
+        }
+        let clean = out.trimmingCharacters(in: CharacterSet(charactersIn: "_-"))
+        return "\(clean.isEmpty ? fallback : clean).\(lowerExt)"
+    }
+
     func uploadLocalVideo(url: URL, displayName: String? = nil) async throws -> String {
         let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
         guard size > 0 else { throw AccountError(message: "视频文件为空或无法读取") }
         let ext = url.pathExtension.lowercased()
         guard ["mp4", "mov", "webm"].contains(ext) else { throw AccountError(message: "仅支持 mp4、mov、webm 视频") }
-        let filename = displayName.map { $0.hasSuffix(".\(ext)") ? $0 : "\($0).\(ext)" } ?? url.lastPathComponent
+        let rawName = displayName ?? url.lastPathComponent
+        let filename = Self.safeUploadFilename(rawName, ext: ext)
         let mime = ext == "mov" ? "video/quicktime" : "video/\(ext)"
         let ticket = try await send(UploadTicket.self, "videos/upload-ticket", method: "POST", body: [
             "filename": filename, "size": size, "ext": ext, "content_type": mime
@@ -674,10 +697,11 @@ extension Account {
     // FR-11 评论、回复、点赞与评论图片
 
     func uploadCommentImage(data: Data, filename: String, ext: String, contentType: String) async throws -> String {
+        let safeFilename = Self.safeUploadFilename(filename, ext: ext, fallback: "image")
         let ticket = try await send(ImageUploadTicket.self, "comments/images/upload-ticket", method: "POST", body: [
-            "filename": filename, "size": data.count, "ext": ext, "content_type": contentType
+            "filename": safeFilename, "size": data.count, "ext": ext, "content_type": contentType
         ], auth: true)
-        try await uploadToQiniu(uploadURL: ticket.upload_url, token: ticket.token, key: ticket.save_key, filePath: nil, fileData: data, filename: filename, contentType: contentType)
+        try await uploadToQiniu(uploadURL: ticket.upload_url, token: ticket.token, key: ticket.save_key, filePath: nil, fileData: data, filename: safeFilename, contentType: contentType)
         try await Task.sleep(nanoseconds: 400_000_000)
         return ticket.image_id
     }
@@ -821,11 +845,18 @@ extension Account {
 
     private nonisolated static func qiniuMessage(status: Int, body: String, reqID: String? = nil) -> String {
         var err = body.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let obj = try? JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any],
-           let msg = (obj["error"] as? String) ?? (obj["msg"] as? String) ?? (obj["message"] as? String), !msg.isEmpty {
-            err = msg
+        if let obj = try? JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any] {
+            // 七牛 579 回调失败：外层 error 是转义的 JSON 字符串，内含 err_code 与业务服务器响应 error。
+            if let detail = obj["error"] as? String,
+               let inner = try? JSONSerialization.jsonObject(with: Data(detail.utf8)) as? [String: Any] {
+                let code = inner["err_code"].map { "\($0)" } ?? ""
+                let serverErr = (inner["error"] as? String) ?? (inner["msg"] as? String) ?? ""
+                err = "err_code=\(code)，服务端响应：\(serverErr)"
+            } else if let msg = (obj["error"] as? String) ?? (obj["msg"] as? String) ?? (obj["message"] as? String), !msg.isEmpty {
+                err = msg
+            }
         }
-        if err.count > 300 { err = String(err.prefix(300)) }
+        if err.count > 500 { err = String(err.prefix(500)) }
         let lower = err.lowercased()
         let suffix = reqID.map { "（X-Reqid: \($0)）" } ?? ""
         if lower.contains("bad token") || lower.contains("expired") || lower.contains("token") {
@@ -834,7 +865,7 @@ extension Account {
         if lower.contains("incorrect region") {
             return "上传域名与空间区域不符（HTTP \(status)）：\(err)\(suffix)"
         }
-        if lower.contains("callback") { return "服务端回调失败（HTTP \(status)）：\(err)\(suffix)" }
+        if status == 579 || lower.contains("callback") { return "服务端回调失败（HTTP \(status)）：\(err)\(suffix)" }
         return err.isEmpty ? "上传失败（HTTP \(status)），请稍后重试\(suffix)" : "上传失败（HTTP \(status)）：\(err)\(suffix)"
     }
 }
