@@ -297,6 +297,11 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.3.5;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lz",
+					"-lresolv",
+				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.yugusoft.tennis;
 				SDKROOT = iphoneos;
 				SWIFT_VERSION = 5.9;
@@ -442,6 +447,11 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.3.5;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lz",
+					"-lresolv",
+				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.yugusoft.tennis;
 				SDKROOT = iphoneos;
 				SWIFT_VERSION = 5.9;

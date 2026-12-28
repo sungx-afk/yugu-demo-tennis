@@ -235,7 +235,7 @@ enum Keychain {
     // MARK: - 登录态同步
 
     /// 从 Keychain / UserDefaults 恢复登录态；若 access_token 已过期则尝试用 refresh_token 续期。
-    func restore() async {
+    func restoreSession() async {
         if token == nil {
             token = Keychain.get("access_token") ?? Keychain.get("token")
             refreshToken = Keychain.get("refresh_token")

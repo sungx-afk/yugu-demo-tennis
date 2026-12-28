@@ -14,8 +14,21 @@ path = sys.argv[1]
 with open(path, encoding="utf-8") as f:
     text = f.read()
 
-if 'XCRemoteSwiftPackageReference "objc-sdk"' in text:
+already = 'XCRemoteSwiftPackageReference "objc-sdk"' in text
+
+# QiniuSDK 的 Package.swift 未声明 libz / libresolv 链接，需在主 target 补齐。
+if '"-lz"' not in text:
+    text, n = re.subn(
+        r"(\t\t\t\tMARKETING_VERSION = [^;]+;\n)",
+        r"\1" + '\t\t\t\tOTHER_LDFLAGS = (\n\t\t\t\t\t"$(inherited)",\n\t\t\t\t\t"-lz",\n\t\t\t\t\t"-lresolv",\n\t\t\t\t);\n',
+        text,
+    )
+    assert n >= 1, "could not locate target build configurations for OTHER_LDFLAGS"
+
+if already:
     print("Qiniu SwiftPM dependency already present")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
     sys.exit(0)
 
 PKG = "D1A5B7C20000000000000001"
