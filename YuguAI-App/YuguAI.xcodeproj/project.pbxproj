@@ -195,9 +195,6 @@
 			attributes = {
 				BuildIndependentTargetsInParallel = YES;
 				LastUpgradeCheck = 1430;
-				packageReferences = (
-					D1A5B7C20000000000000001 /* XCRemoteSwiftPackageReference "objc-sdk" */,
-				);
 				TargetAttributes = {
 					78C9CDEC485C8F3FDB8DFD84 = {
 						DevelopmentTeam = KK9QMBAL73;
@@ -213,6 +210,9 @@
 				en,
 			);
 			mainGroup = 59C780D65EF11680BF62757C;
+			packageReferences = (
+				D1A5B7C20000000000000001 /* XCRemoteSwiftPackageReference "objc-sdk" */,
+			);
 			minimizedProjectReferenceProxies = 1;
 			preferredProjectObjectVersion = 77;
 			productRefGroup = CF3289246EB65D944BB9E6E2 /* Products */;
@@ -269,6 +269,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		D1A5B7C20000000000000004 /* XCSwiftPackageProductDependency "Qiniu" */ = {
+			isa = PBXTargetDependency;
+			productRef = D1A5B7C20000000000000002 /* Qiniu */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		5F003EF7606D1E5A4E426C84 /* Debug */ = {
@@ -464,13 +471,6 @@
 			defaultConfigurationName = Debug;
 		};
 /* End XCConfigurationList section */
-/* Begin PBXTargetDependency section */
-		D1A5B7C20000000000000004 /* XCSwiftPackageProductDependency "Qiniu" */ = {
-			isa = PBXTargetDependency;
-			productRef = D1A5B7C20000000000000002 /* Qiniu */;
-		};
-/* End PBXTargetDependency section */
-
 /* Begin XCRemoteSwiftPackageReference section */
 		D1A5B7C20000000000000001 /* XCRemoteSwiftPackageReference "objc-sdk" */ = {
 			isa = XCRemoteSwiftPackageReference;

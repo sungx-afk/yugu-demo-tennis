@@ -7,6 +7,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PBX="$ROOT/YuguAI-App/YuguAI.xcodeproj/project.pbxproj"
 
 python3 - "$PBX" <<'PY'
+import re
 import sys
 
 path = sys.argv[1]
@@ -22,53 +23,55 @@ PROD = "D1A5B7C20000000000000002"
 BUILD = "D1A5B7C20000000000000003"
 TARGET_DEP = "D1A5B7C20000000000000004"
 
-def replace_once(old, new):
+def sub_once(pattern, repl):
     global text
-    assert text.count(old) == 1, f"expected 1 occurrence of {old!r}, got {text.count(old)}"
-    text = text.replace(old, new, 1)
+    text, n = re.subn(pattern, repl, text, count=1)
+    assert n == 1, f"expected 1 match for {pattern!r}, got {n}"
 
-replace_once(
-    "/* Begin PBXBuildFile section */\n",
-    "/* Begin PBXBuildFile section */\n"
-    f"\t\t{BUILD} /* Qiniu in Frameworks */ = {{isa = PBXBuildFile; productRef = {PROD} /* Qiniu */; }};\n",
+sub_once(
+    r"(/\* Begin PBXBuildFile section \*/\n)",
+    r"\1" + f"\t\t{BUILD} /* Qiniu in Frameworks */ = {{isa = PBXBuildFile; productRef = {PROD} /* Qiniu */; }};\n",
 )
 
-replace_once(
-    "\t\t\t\t9A2C1164307DDA8F23E76D0B /* YuguAIKit.xcframework in Frameworks */,\n",
-    "\t\t\t\t9A2C1164307DDA8F23E76D0B /* YuguAIKit.xcframework in Frameworks */,\n"
-    f"\t\t\t\t{BUILD} /* Qiniu in Frameworks */,\n",
+sub_once(
+    r"(\t\t\tfiles = \(\n(?:\t\t\t\t[0-9A-F]{{24}} /\* [^*]* in Frameworks \*/,\n)+)(\t\t\t\);\n)",
+    r"\1" + f"\t\t\t\t{BUILD} /* Qiniu in Frameworks */,\n" + r"\2",
 )
 
-replace_once(
-    "\t\t\tbuildRules = (\n\t\t\t);\n\t\t\tdependencies = (\n\t\t\t);\n",
-    "\t\t\tbuildRules = (\n\t\t\t);\n\t\t\tdependencies = (\n"
+sub_once(
+    r"\t\t\tdependencies = \(\n\t\t\t\);\n",
+    "\t\t\tdependencies = (\n"
     f"\t\t\t\t{TARGET_DEP} /* XCSwiftPackageProductDependency \"Qiniu\" */,\n"
     "\t\t\t);\n",
 )
 
-replace_once(
-    "\t\t\tpackageProductDependencies = (\n\t\t\t);\n",
+sub_once(
+    r"\t\t\tpackageProductDependencies = \(\n\t\t\t\);\n",
     "\t\t\tpackageProductDependencies = (\n"
     f"\t\t\t\t{PROD} /* Qiniu */,\n"
     "\t\t\t);\n",
 )
 
-replace_once(
-    "\t\t\t\tLastUpgradeCheck = 1430;\n",
-    "\t\t\t\tLastUpgradeCheck = 1430;\n"
-    "\t\t\t\tpackageReferences = (\n"
-    f"\t\t\t\t\t{PKG} /* XCRemoteSwiftPackageReference \"objc-sdk\" */,\n"
-    "\t\t\t\t);\n",
+sub_once(
+    r"(\t\t\tmainGroup = [0-9A-F]{24};\n)",
+    r"\1" + "\t\t\tpackageReferences = (\n"
+    f"\t\t\t\t{PKG} /* XCRemoteSwiftPackageReference \"objc-sdk\" */,\n"
+    "\t\t\t);\n",
 )
 
-replace_once(
-    "\t};\n\trootObject = ",
+sub_once(
+    r"(/\* Begin XCBuildConfiguration section \*/)",
     f"/* Begin PBXTargetDependency section */\n"
     f"\t\t{TARGET_DEP} /* XCSwiftPackageProductDependency \"Qiniu\" */ = {{\n"
     f"\t\t\tisa = PBXTargetDependency;\n"
     f"\t\t\tproductRef = {PROD} /* Qiniu */;\n"
     f"\t\t}};\n"
     f"/* End PBXTargetDependency section */\n\n"
+    r"\1",
+)
+
+sub_once(
+    r"(\t\};\n\trootObject = )",
     f"/* Begin XCRemoteSwiftPackageReference section */\n"
     f"\t\t{PKG} /* XCRemoteSwiftPackageReference \"objc-sdk\" */ = {{\n"
     f"\t\t\tisa = XCRemoteSwiftPackageReference;\n"
@@ -86,7 +89,7 @@ replace_once(
     f"\t\t\tproductName = Qiniu;\n"
     f"\t\t}};\n"
     f"/* End XCSwiftPackageProductDependency section */\n"
-    f"\t}};\n\trootObject = ",
+    r"\1",
 )
 
 with open(path, "w", encoding="utf-8") as f:
