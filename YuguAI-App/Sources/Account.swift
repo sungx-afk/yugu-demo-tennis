@@ -646,6 +646,15 @@ extension Account {
         return "\(clean.isEmpty ? fallback : clean).\(lowerExt)"
     }
 
+    /// 从 saveKey（如 `video/u_8f3c2a1b/2026/.../trip.mp4`）解析 user_id，用于七牛回调自定义变量。
+    private static func userID(fromSaveKey key: String?) -> String? {
+        guard let key else { return nil }
+        let parts = key.split(separator: "/")
+        guard parts.count >= 2 else { return nil }
+        let id = String(parts[1])
+        return id.hasPrefix("u_") ? id : nil
+    }
+
     func uploadLocalVideo(url: URL, displayName: String? = nil) async throws -> String {
         let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
         guard size > 0 else { throw AccountError(message: "视频文件为空或无法读取") }
@@ -657,7 +666,9 @@ extension Account {
         let ticket = try await send(UploadTicket.self, "videos/upload-ticket", method: "POST", body: [
             "filename": filename, "size": size, "ext": ext, "content_type": mime
         ], auth: true)
-        try await uploadToQiniu(uploadURL: ticket.upload_url, token: ticket.token, key: ticket.save_key, filePath: url.path, fileData: nil, filename: filename, contentType: mime)
+        var vars = ["x:video_id": ticket.video_id]
+        if let uid = Self.userID(fromSaveKey: ticket.save_key) ?? profile?.userID { vars["x:user_id"] = uid }
+        try await uploadToQiniu(uploadURL: ticket.upload_url, token: ticket.token, key: ticket.save_key, filePath: url.path, fileData: nil, filename: filename, contentType: mime, customVars: vars)
         try await waitForVideoReady(ticket.video_id)
         return ticket.video_id
     }
@@ -701,7 +712,9 @@ extension Account {
         let ticket = try await send(ImageUploadTicket.self, "comments/images/upload-ticket", method: "POST", body: [
             "filename": safeFilename, "size": data.count, "ext": ext, "content_type": contentType
         ], auth: true)
-        try await uploadToQiniu(uploadURL: ticket.upload_url, token: ticket.token, key: ticket.save_key, filePath: nil, fileData: data, filename: safeFilename, contentType: contentType)
+        var vars = ["x:image_id": ticket.image_id]
+        if let uid = Self.userID(fromSaveKey: ticket.save_key) ?? profile?.userID { vars["x:user_id"] = uid }
+        try await uploadToQiniu(uploadURL: ticket.upload_url, token: ticket.token, key: ticket.save_key, filePath: nil, fileData: data, filename: safeFilename, contentType: contentType, customVars: vars)
         try await Task.sleep(nanoseconds: 400_000_000)
         return ticket.image_id
     }
@@ -750,8 +763,8 @@ extension Account {
         throw AccountError(message: "视频还在处理中，请稍后在云端视频列表查看")
     }
 
-    /// 按服务端接口文档直传七牛：`POST upload_url`，表单仅含 `token` 与 `file`。
-    /// 服务端 putPolicy 已绑定固定 saveKey 与 callbackBody（含 x:video_id / x:user_id），客户端无需传 key 或自定义变量。
+    /// 按服务端接口文档直传七牛：`POST upload_url`，表单含 `token`、回调自定义变量（`x:video_id` / `x:user_id` 等）与 `file`。
+    /// 服务端 putPolicy 已绑定固定 saveKey，客户端不传 key；自定义变量供七牛填充 callbackBody。
     private func uploadToQiniu(
         uploadURL: String,
         token: String,
@@ -759,7 +772,8 @@ extension Account {
         filePath: String?,
         fileData: Data?,
         filename: String,
-        contentType: String
+        contentType: String,
+        customVars: [String: String] = [:]
     ) async throws {
         guard filePath != nil || fileData != nil else { throw AccountError(message: "上传文件为空") }
         guard let url = URL(string: uploadURL), url.scheme == "https" else {
@@ -782,10 +796,16 @@ extension Account {
 
         let boundary = "Boundary-\(UUID().uuidString)"
         var prefix = Data()
-        prefix.append("--\(boundary)\r\n".data(using: .utf8)!)
-        prefix.append("Content-Disposition: form-data; name=\"token\"\r\n\r\n".data(using: .utf8)!)
-        prefix.append(token.data(using: .utf8)!)
-        prefix.append("\r\n".data(using: .utf8)!)
+        func formField(_ name: String, _ value: String) {
+            prefix.append("--\(boundary)\r\n".data(using: .utf8)!)
+            prefix.append("Content-Disposition: form-data; name=\"\(name)\"\r\n\r\n".data(using: .utf8)!)
+            prefix.append(value.data(using: .utf8)!)
+            prefix.append("\r\n".data(using: .utf8)!)
+        }
+        formField("token", token)
+        for (name, value) in customVars.sorted(by: { $0.key < $1.key }) {
+            formField(name, value)
+        }
         prefix.append("--\(boundary)\r\n".data(using: .utf8)!)
         prefix.append("Content-Disposition: form-data; name=\"file\"; filename=\"\(uploadName)\"\r\n".data(using: .utf8)!)
         prefix.append("Content-Type: \(contentType)\r\n\r\n".data(using: .utf8)!)
@@ -851,12 +871,13 @@ extension Account {
                let inner = try? JSONSerialization.jsonObject(with: Data(detail.utf8)) as? [String: Any] {
                 let code = inner["err_code"].map { "\($0)" } ?? ""
                 let serverErr = (inner["error"] as? String) ?? (inner["msg"] as? String) ?? ""
-                err = "err_code=\(code)，服务端响应：\(serverErr)"
+                let cb = inner["callback_body"] as? String ?? ""
+                err = "err_code=\(code)，服务端响应：\(serverErr)，回调体：\(cb)"
             } else if let msg = (obj["error"] as? String) ?? (obj["msg"] as? String) ?? (obj["message"] as? String), !msg.isEmpty {
                 err = msg
             }
         }
-        if err.count > 500 { err = String(err.prefix(500)) }
+        if err.count > 700 { err = String(err.prefix(700)) }
         let lower = err.lowercased()
         let suffix = reqID.map { "（X-Reqid: \($0)）" } ?? ""
         if lower.contains("bad token") || lower.contains("expired") || lower.contains("token") {
