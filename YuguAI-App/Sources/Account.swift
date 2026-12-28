@@ -744,9 +744,9 @@ extension Account {
     private static let qiniuManager: QNUploadManager = {
         let config = QNConfiguration.buildV2 { b in
             let autoZone = QNAutoZone()
-            autoZone.setDefaultZones([QNFixedZone.createWithRegionId("z0")])
+            autoZone.setDefaultZones([QNFixedZone.create(withRegionId: "z0")])
             b?.useHttps = true
-            b?.zone = autoZone
+            b?.setValue(autoZone, forKey: "zone")
             b?.timeoutInterval = 120
             b?.useConcurrentResumeUpload = true
             b?.concurrentTaskCount = 2
@@ -803,7 +803,7 @@ extension Account {
             if let filePath {
                 manager.putFile(filePath, key: formKey, token: token, complete: complete, option: option)
             } else if let fileData {
-                manager.putData(fileData, key: formKey, token: token, complete: complete, option: option)
+                manager.put(fileData, key: formKey, token: token, complete: complete, option: option)
             }
         }
     }
