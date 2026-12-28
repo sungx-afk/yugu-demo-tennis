@@ -28,7 +28,7 @@ targets:
       properties:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        CFBundleDisplayName: YuguAI
+        CFBundleDisplayName: 极网球ai助理
         ITSAppUsesNonExemptEncryption: false
         UILaunchScreen: {}
         NSCameraUsageDescription: 用相机看球场，实时给出步伐提示。

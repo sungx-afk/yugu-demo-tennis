@@ -155,7 +155,7 @@ enum LegalDoc: String, Identifiable {
     var title: String { switch self { case .terms: return "用户协议"; case .privacy: return "隐私政策"; case .member: return "会员服务协议" } }
     var body: String {
         switch self {
-        case .terms: return "欢迎使用 YuguAI。\n\n一、服务内容\nYuguAI 在手机上分析你录制或上传的网球视频，给出击球、球速、落点和动作提示。\n\n二、账号\n你可以用手机号登录。请妥善保管账号，不要转借他人使用。\n\n三、使用规范\n请只上传你有权使用的视频，不要上传违法或侵犯他人权益的内容。\n\n四、免责\n球速、落点和动作分析是 AI 估算结果，仅供训练参考。\n\n五、协议变更\n协议更新时会在 App 内提示。"
+        case .terms: return "欢迎使用 极网球ai助理。\n\n一、服务内容\n极网球ai助理 在手机上分析你录制或上传的网球视频，给出击球、球速、落点和动作提示。\n\n二、账号\n你可以用手机号登录。请妥善保管账号，不要转借他人使用。\n\n三、使用规范\n请只上传你有权使用的视频，不要上传违法或侵犯他人权益的内容。\n\n四、免责\n球速、落点和动作分析是 AI 估算结果，仅供训练参考。\n\n五、协议变更\n协议更新时会在 App 内提示。"
         case .privacy: return "我们重视你的隐私。\n\n一、视频\n录制和上传的视频只保存在你的手机上，AI 分析在手机本地完成，不会上传到服务器。\n\n二、账号信息\n登录时我们会收到你的手机号，用于登录和会员服务。\n\n三、权限\n相机：录制训练视频；麦克风：录制现场声音；相册：选择和保存视频。\n\n四、删除\n你可以在“我”页面注销账号，账号信息会被删除；手机上的视频由你自己管理。\n\n五、联系我们\n如有问题请在 App 内反馈。"
         case .member: return "一、会员权益\n开通后可查看球速、AI 动作分析和统计数据。\n\n二、费用与续费\n会员按所选套餐收费。选择自动续费时，到期前 24 小时内会自动扣费，可随时在系统设置中取消。\n\n三、退款\n按 App Store 规则处理。\n\n四、权益变更\n会员权益调整时会提前在 App 内通知。"
         }
@@ -320,9 +320,9 @@ struct LoginSheet: View {
 
     private var title: String {
         switch mode {
-        case .sms: return "登录 YuguAI"
+        case .sms: return "登录 极网球ai助理"
         case .password: return "密码登录"
-        case .register: return "注册 YuguAI"
+        case .register: return "注册 极网球ai助理"
         case .reset: return "重置登录密码"
         }
     }
@@ -488,7 +488,7 @@ struct PaywallSheet: View {
                 }
                 HStack(spacing: 10) {
                     CrownIcon().fill(Color.lime).frame(width: 30, height: 25)
-                    Text("YuguAI 会员").font(.system(size: 28, weight: .heavy)).foregroundStyle(.white)
+                    Text("极网球ai助理 会员").font(.system(size: 28, weight: .heavy)).foregroundStyle(.white)
                 }
                 Text(focus.map { "开通会员即可查看\($0.title)" } ?? "解锁全部 AI 分析").font(.system(size: 16)).foregroundStyle(.white.opacity(0.7))
                 VStack(spacing: 0) {
