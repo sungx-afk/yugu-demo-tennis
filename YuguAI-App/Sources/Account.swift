@@ -8,23 +8,19 @@ struct MemberProfile: Codable, Equatable {
     var nickname: String
     var memberUntil: Date?
     var isVip: Bool?
-    var plan: MemberPlan?
-    var autoRenew = false
     var hasPassword = true
     var status = "active"
 
     private enum CodingKeys: String, CodingKey {
-        case userID, phone, nickname, memberUntil, isVip, plan, autoRenew, hasPassword, status
+        case userID, phone, nickname, memberUntil, isVip, hasPassword, status
     }
 
-    init(userID: String, phone: String, nickname: String, memberUntil: Date?, isVip: Bool? = nil, plan: MemberPlan?, autoRenew: Bool = false, hasPassword: Bool = true, status: String = "active") {
+    init(userID: String, phone: String, nickname: String, memberUntil: Date?, isVip: Bool? = nil, hasPassword: Bool = true, status: String = "active") {
         self.userID = userID
         self.phone = phone
         self.nickname = nickname
         self.memberUntil = memberUntil
         self.isVip = isVip
-        self.plan = plan
-        self.autoRenew = autoRenew
         self.hasPassword = hasPassword
         self.status = status
     }
@@ -36,21 +32,9 @@ struct MemberProfile: Codable, Equatable {
         nickname = try c.decode(String.self, forKey: .nickname)
         memberUntil = try c.decodeIfPresent(Date.self, forKey: .memberUntil)
         isVip = try c.decodeIfPresent(Bool.self, forKey: .isVip)
-        plan = try c.decodeIfPresent(MemberPlan.self, forKey: .plan)
-        autoRenew = try c.decodeIfPresent(Bool.self, forKey: .autoRenew) ?? false
         hasPassword = try c.decodeIfPresent(Bool.self, forKey: .hasPassword) ?? true
         status = try c.decodeIfPresent(String.self, forKey: .status) ?? "active"
     }
-}
-
-enum MemberPlan: String, Codable, CaseIterable, Identifiable {
-    case monthly, quarterly, yearly
-    var id: String { rawValue }
-    var title: String { switch self { case .monthly: return "月度会员"; case .quarterly: return "季度会员"; case .yearly: return "年度会员" } }
-    var price: String { switch self { case .monthly: return "¥30"; case .quarterly: return "¥78"; case .yearly: return "¥258" } }
-    var note: String { switch self { case .monthly: return "按月付费"; case .quarterly: return "约 ¥26 / 月"; case .yearly: return "约 ¥21.5 / 月 · 最划算" } }
-    var months: Int { switch self { case .monthly: return 1; case .quarterly: return 3; case .yearly: return 12 } }
-    var productID: String { "app.yuguai.coach.member.\(rawValue)" }
 }
 
 enum MemberBenefit: String, CaseIterable, Identifiable {
@@ -121,6 +105,12 @@ private enum TennisAPI {
         case "SHARE_PASSWORD_REQUIRED": return "该分享需要访问密码"
         case "SHARE_PASSWORD_INVALID": return "分享访问密码错误"
         case "SHARE_ACCESS_DENIED": return "无权访问该分享"
+        case "IOS_VERIFY_FAILED": return "购买校验失败，请稍后重试或恢复购买"
+        case "IOS_PRODUCT_INVALID": return "订阅商品不匹配，请更新 App 后重试"
+        case "IOS_TRANSACTION_INVALID": return "购买凭证无效，请重试"
+        case "IOS_TRANSACTION_EXPIRED": return "订阅已过期，请重新购买"
+        case "IOS_TRANSACTION_REVOKED": return "订阅已退款或撤销"
+        case "IOS_SUBSCRIPTION_BOUND": return "该订阅已绑定其他账号，请使用原账号登录"
         default:
             if let fallback, !fallback.isEmpty, fallback != "success" { return fallback }
             return "操作失败，请稍后重试（\(code)）"
@@ -227,6 +217,7 @@ enum Keychain {
     @Published private(set) var refreshToken: String?
     @Published var paywall: MemberBenefit?
     @Published var loginShown = false
+    private let subscriptions = SubscriptionManager.shared
     nonisolated private static let profileKey = "account.profile"
 
     var hasStoredToken: Bool { token != nil }
@@ -238,17 +229,28 @@ enum Keychain {
         token = Keychain.get("access_token") ?? Keychain.get("token")
         refreshToken = Keychain.get("refresh_token")
         profile = token == nil ? nil : Self.storedProfile()
+        subscriptions.onTransaction = { [weak self] tx in
+            guard let self else { return }
+            if tx.revocationDate == nil {
+                do { try await self.verifySubscription(String(tx.id)) }
+                catch { return }
+            }
+            await tx.finish()
+            await self.refresh()
+        }
+        subscriptions.startObserving()
+        Task { await subscriptions.loadProducts() }
     }
 
     nonisolated static var memberNow: Bool {
         guard let p = storedProfile() else { return false }
         return vipActive(p)
     }
-    /// 服务端 is_vip 为权威开关，vip_expire_at 控制到期；老数据无 is_vip 时回退到期时间判断。
+    /// 会员状态以服务端 is_vip / vip_expire_at 为准，客户端不自行发放权益。
     nonisolated static func vipActive(_ p: MemberProfile) -> Bool {
-        if let isVip = p.isVip, !isVip { return false }
+        guard p.isVip == true else { return false }
         if let u = p.memberUntil { return u > Date() }
-        return p.isVip ?? false
+        return true
     }
     nonisolated static func storedProfile() -> MemberProfile? {
         guard let d = UserDefaults.standard.data(forKey: profileKey) else { return nil }
@@ -357,24 +359,38 @@ enum Keychain {
         await logout()
     }
 
-    // MARK: - 会员（服务端 is_vip / vip_expire_at 为权威状态）
+    // MARK: - 会员（StoreKit 2 购买 + 服务端 is_vip / vip_expire_at 权威状态）
 
-    func purchase(_ plan: MemberPlan) async throws {
+    /// 购买后把 StoreKit 交易 ID 交给服务端核销，核销成功才 finish，避免交易丢失。
+    func purchaseSubscription(productID: String) async throws {
         guard token != nil else { throw AccountError(message: "请先登录") }
-        try await Task.sleep(nanoseconds: 700_000_000)
-        guard var p = profile else { throw AccountError(message: "请先登录") }
-        let base = max(p.memberUntil ?? Date(), Date())
-        p.memberUntil = Calendar.current.date(byAdding: .month, value: plan.months, to: base)
-        p.isVip = true
-        p.plan = plan
-        store(p)
+        let tx = try await subscriptions.purchase(productID: productID)
+        try await verifySubscription(String(tx.id))
+        await tx.finish()
+        await refresh()
     }
 
-    /// 从服务端重新拉取会员状态（is_vip / vip_expire_at）。
+    /// 恢复购买：与 App Store 同步、补核销当前有效交易，再以服务端为准刷新会员状态。
     func restore() async throws {
         guard token != nil else { throw AccountError(message: "请先登录") }
+        try await subscriptions.sync()
+        let entitlements = await subscriptions.currentEntitlements()
+        var verifyError: Error?
+        for tx in entitlements {
+            do {
+                try await verifySubscription(String(tx.id))
+                await tx.finish()
+            } catch {
+                verifyError = error
+            }
+        }
         let u = try await send(ServerUser.self, "users/me", auth: true)
         store(makeProfile(u))
+        if !isMember, let verifyError { throw verifyError }
+    }
+
+    private func verifySubscription(_ transactionID: String) async throws {
+        try await sendVoid("pay/ios/verify", method: "POST", body: ["transaction_id": transactionID], auth: true)
     }
 
     func unlock(_ b: MemberBenefit) -> Bool {
@@ -392,21 +408,12 @@ enum Keychain {
 
     private func makeProfile(_ user: ServerUser, fullPhone: String? = nil) -> MemberProfile {
         let display = fullPhone.map { Self.masked(Self.normalizePhone($0)) } ?? user.phone_masked
-        let saved = MembershipStore.load(userID: user.user_id)
-        let serverExpire = user.vipExpireDate
-        let hasServerVip = user.is_vip != nil || user.vip_expire_at != nil
-        // 服务端下发了会员字段时以服务端为准（含撤销本地缓存）；旧接口未下发才回退本地记录。
-        let isVip = user.is_vip ?? (serverExpire.map { $0 > Date() } ?? (hasServerVip ? false : saved?.isVip))
-        let memberUntil = serverExpire ?? (hasServerVip ? nil : saved?.memberUntil)
-        let active = isVip == true
         return MemberProfile(
             userID: user.user_id,
             phone: display,
             nickname: "球友" + display.suffix(4),
-            memberUntil: memberUntil,
-            isVip: isVip,
-            plan: active ? saved?.plan : nil,
-            autoRenew: active ? (saved?.autoRenew ?? false) : false,
+            memberUntil: user.vipExpireDate,
+            isVip: user.is_vip,
             hasPassword: user.has_password,
             status: user.status ?? "active"
         )

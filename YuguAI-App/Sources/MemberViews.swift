@@ -1,5 +1,6 @@
 import SwiftUI
 import Combine
+import StoreKit
 
 struct CrownIcon: Shape {
     func path(in r: CGRect) -> Path {
@@ -157,7 +158,7 @@ enum LegalDoc: String, Identifiable {
         switch self {
         case .terms: return "欢迎使用 极网球ai助理。\n\n一、服务内容\n极网球ai助理 在手机上分析你录制或上传的网球视频，给出击球、球速、落点和动作提示。\n\n二、账号\n你可以用手机号登录。请妥善保管账号，不要转借他人使用。\n\n三、使用规范\n请只上传你有权使用的视频，不要上传违法或侵犯他人权益的内容。\n\n四、免责\n球速、落点和动作分析是 AI 估算结果，仅供训练参考。\n\n五、协议变更\n协议更新时会在 App 内提示。"
         case .privacy: return "我们重视你的隐私。\n\n一、视频\n录制和上传的视频只保存在你的手机上，AI 分析在手机本地完成，不会上传到服务器。\n\n二、账号信息\n登录时我们会收到你的手机号，用于登录和会员服务。\n\n三、权限\n相机：录制训练视频；麦克风：录制现场声音；相册：选择和保存视频。\n\n四、删除\n你可以在“我”页面注销账号，账号信息会被删除；手机上的视频由你自己管理。\n\n五、联系我们\n如有问题请在 App 内反馈。"
-        case .member: return "一、会员权益\n开通后可查看球速、AI 动作分析和统计数据。\n\n二、费用与续费\n会员按所选套餐收费。选择自动续费时，到期前 24 小时内会自动扣费，可随时在系统设置中取消。\n\n三、退款\n按 App Store 规则处理。\n\n四、权益变更\n会员权益调整时会提前在 App 内通知。"
+        case .member: return "一、会员权益\n开通后可查看球速、AI 动作分析和统计数据。\n\n二、费用与续费\n会员提供月度、年度两种自动续期订阅，费用以 App Store 显示的价格为准。到期前 24 小时内会自动扣费，可随时在系统设置中取消；取消后已开通的权益持续到当期结束。\n\n三、恢复购买\n可在会员页面点击“恢复购买”，用原 Apple ID 找回已购订阅。\n\n四、退款\n按 App Store 规则处理。\n\n五、权益变更\n会员权益调整时会提前在 App 内通知。"
         }
     }
 }
@@ -473,10 +474,12 @@ struct ChangePasswordSheet: View {
 struct PaywallSheet: View {
     @EnvironmentObject var account: Account
     @Environment(\.dismiss) var dismiss
+    @ObservedObject private var subs = SubscriptionManager.shared
     var focus: MemberBenefit? = nil
-    @State private var plan: MemberPlan = .yearly
+    @State private var selectedID = SubscriptionManager.productIDs[0]
     @State private var busy = false
     @State private var error: String?
+    @State private var notice: String?
     @State private var login = false
     @State private var doc: LegalDoc?
     var body: some View {
@@ -508,31 +511,39 @@ struct PaywallSheet: View {
                 .padding(.horizontal, 14).padding(.vertical, 6)
                 .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(.white.opacity(0.06)))
                 VStack(spacing: 10) {
-                    ForEach(MemberPlan.allCases) { p in
-                        Button { plan = p } label: {
+                    ForEach(subs.products, id: \.id) { p in
+                        Button { selectedID = p.id } label: {
                             HStack {
                                 VStack(alignment: .leading, spacing: 3) {
-                                    Text(p.title).font(.system(size: 17, weight: .bold)).foregroundStyle(.white)
-                                    Text(p.note).font(.system(size: 13.5)).foregroundStyle(.white.opacity(0.6))
+                                    Text(title(p)).font(.system(size: 17, weight: .bold)).foregroundStyle(.white)
+                                    Text(note(p)).font(.system(size: 13.5)).foregroundStyle(.white.opacity(0.6))
                                 }
                                 Spacer()
-                                Text(p.price).font(.system(size: 24, weight: .heavy).monospacedDigit()).foregroundStyle(plan == p ? Color.lime : .white)
+                                Text(p.displayPrice).font(.system(size: 24, weight: .heavy).monospacedDigit()).foregroundStyle(selectedID == p.id ? Color.lime : .white)
                             }
                             .padding(16)
-                            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(.white.opacity(plan == p ? 0.12 : 0.05)))
-                            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(plan == p ? Color.lime : .white.opacity(0.12), lineWidth: plan == p ? 2 : 1))
+                            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(.white.opacity(selectedID == p.id ? 0.12 : 0.05)))
+                            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(selectedID == p.id ? Color.lime : .white.opacity(0.12), lineWidth: selectedID == p.id ? 2 : 1))
                         }
                         .buttonStyle(.plain)
                     }
                 }
+                Text("自动续期 · 可随时在系统设置中取消").font(.system(size: 13)).foregroundStyle(.white.opacity(0.55))
+                if let e = subs.loadError {
+                    HStack {
+                        Text(e).font(.system(size: 13.5)).foregroundStyle(.red)
+                        Button("重试") { Task { await reload() } }.font(.system(size: 13.5))
+                    }
+                }
                 if let error { Text(error).font(.system(size: 14.5)).foregroundStyle(.red) }
+                if let notice { Text(notice).font(.system(size: 14.5)).foregroundStyle(Color.okGreen) }
                 Button { buy() } label: {
                     ZStack {
-                        if busy { ProgressView().tint(Color.ink) } else { Text(account.loggedIn ? (account.isMember ? "续费 \(plan.title)" : "立即开通 \(plan.price)") : "登录后开通").font(.system(size: 18, weight: .bold)) }
+                        if busy { ProgressView().tint(Color.ink) } else { Text(buttonTitle).font(.system(size: 18, weight: .bold)) }
                     }
                     .foregroundStyle(Color.ink).frame(maxWidth: .infinity).frame(height: 56).background(Capsule().fill(Color.lime))
                 }
-                .buttonStyle(.plain).disabled(busy)
+                .buttonStyle(.plain).disabled(busy || subs.product(selectedID) == nil)
                 HStack(spacing: 16) {
                     Button("恢复购买") { restore() }
                     Button("会员服务协议") { doc = .member }
@@ -547,19 +558,41 @@ struct PaywallSheet: View {
         .environment(\.colorScheme, .dark)
         .sheet(isPresented: $login) { LoginSheet { if account.isMember && focus != nil { DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { dismiss() } } }.environmentObject(account) }
         .sheet(item: $doc) { d in LegalView(doc: d) }
+        .task { await reload() }
+    }
+    func reload() async {
+        await subs.loadProducts()
+        if subs.product(selectedID) == nil, let first = subs.products.first { selectedID = first.id }
+    }
+    func title(_ p: Product) -> String { p.id.hasSuffix(".year") ? "年度会员" : "月度会员" }
+    func note(_ p: Product) -> String { p.id.hasSuffix(".year") ? "按年付费 · 自动续期" : "按月付费 · 自动续期" }
+    var buttonTitle: String {
+        guard account.loggedIn else { return "登录后开通" }
+        guard let price = subs.product(selectedID)?.displayPrice else { return "订阅商品加载中" }
+        return account.isMember ? "续费 \(price)" : "立即开通 \(price)"
     }
     func buy() {
         guard account.loggedIn else { login = true; return }
-        error = nil; busy = true
+        error = nil; notice = nil; busy = true
         Task {
-            do { try await account.purchase(plan); busy = false; dismiss() } catch { self.error = error.localizedDescription; busy = false }
+            do { try await account.purchaseSubscription(productID: selectedID); busy = false; dismiss() }
+            catch let e as SubscriptionError {
+                busy = false
+                if case .userCancelled = e { return }
+                self.error = e.localizedDescription
+            }
+            catch { self.error = error.localizedDescription; busy = false }
         }
     }
     func restore() {
         guard account.loggedIn else { login = true; return }
-        error = nil; busy = true
+        error = nil; notice = nil; busy = true
         Task {
-            do { try await account.restore(); busy = false } catch { self.error = error.localizedDescription; busy = false }
+            do {
+                try await account.restore()
+                busy = false
+                notice = account.isMember ? "已恢复购买" : "未找到有效的订阅"
+            } catch { self.error = error.localizedDescription; busy = false }
         }
     }
 }
