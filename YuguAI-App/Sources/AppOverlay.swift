@@ -16,6 +16,7 @@ struct OverlayLayers: OptionSet, Codable, Hashable {
     static let shots = OverlayLayers(rawValue: 256)
     static let call = OverlayLayers(rawValue: 512)
     static let players = OverlayLayers(rawValue: 1024)
+    static let trail = OverlayLayers(rawValue: 2048)
 }
 
 enum Draw {
@@ -50,6 +51,60 @@ final class AppOverlay {
     var scoreNames: [String]?
     var score: OverlayTimeline.Score?
     private let tracker = RadarTracker()
+    var balls: [OverlayTimeline.Ball] = []
+    static func spline(_ p: [CGPoint], _ n: Int) -> [CGPoint] {
+        guard p.count > 2 else { return p }
+        var o: [CGPoint] = []
+        for i in 0..<(p.count - 1) {
+            let p0 = p[max(i - 1, 0)], p1 = p[i], p2 = p[i + 1], p3 = p[min(i + 2, p.count - 1)]
+            for k in 0..<n {
+                let u = CGFloat(k) / CGFloat(n), u2 = u * u, u3 = u2 * u
+                o.append(CGPoint(x: 0.5 * (2 * p1.x + (p2.x - p0.x) * u + (2 * p0.x - 5 * p1.x + 4 * p2.x - p3.x) * u2 + (3 * p1.x - p0.x - 3 * p2.x + p3.x) * u3),
+                                 y: 0.5 * (2 * p1.y + (p2.y - p0.y) * u + (2 * p0.y - 5 * p1.y + 4 * p2.y - p3.y) * u2 + (3 * p1.y - p0.y - 3 * p2.y + p3.y) * u3)))
+            }
+        }
+        o.append(p[p.count - 1])
+        return o
+    }
+    func trail(_ cg: CGContext, _ f: DemoFrame, _ t: Double) {
+        let marks = balls.flatMap { $0.b }.filter { $0[0] <= t && t - $0[0] < 8 }.sorted { $0[0] < $1[0] }.suffix(5)
+        for m in marks {
+            let poly = (0..<32).compactMap { k -> CGPoint? in
+                let a = Double(k) / 32 * 2 * Double.pi
+                return ip(f, m[1] + 0.5 * cos(a), m[2] + 0.5 * sin(a))
+            }
+            guard poly.count == 32 else { continue }
+            cg.addLines(between: poly); cg.closePath()
+            cg.setFillColor(Draw.c(0xE4FF3A, 0.9)); cg.fillPath()
+        }
+        for b in balls {
+            guard let t0 = b.t.first, let t1 = b.t.last, t >= t0, t - t1 < 0.25 else { continue }
+            var pts: [CGPoint] = []
+            for (i, ti) in b.t.enumerated() where ti <= t && t - ti <= 0.6 && 2 * i + 1 < b.xy.count {
+                pts.append(CGPoint(x: Double(b.xy[2 * i]), y: Double(b.xy[2 * i + 1])).applying(imageMap))
+            }
+            if let j = b.t.firstIndex(where: { $0 > t }), j > 0, 2 * j + 1 < b.xy.count {
+                let u = (t - b.t[j - 1]) / (b.t[j] - b.t[j - 1])
+                let x = Double(b.xy[2 * j - 2]) + (Double(b.xy[2 * j]) - Double(b.xy[2 * j - 2])) * u
+                let y = Double(b.xy[2 * j - 1]) + (Double(b.xy[2 * j + 1]) - Double(b.xy[2 * j - 1])) * u
+                if u > 0.001 { pts.append(CGPoint(x: x, y: y).applying(imageMap)) }
+            }
+            guard pts.count >= 2 else { continue }
+            let sm = Self.spline(pts, 6)
+            let c: UInt32 = b.near ? 0xD8F23A : 0xFF8A2A
+            cg.saveGState()
+            cg.setLineCap(.round)
+            for i in 1..<sm.count {
+                let k = CGFloat(i) / CGFloat(sm.count - 1)
+                cg.setStrokeColor(Draw.c(c, 0.05 + 0.9 * k)); cg.setLineWidth(1.5 + 9 * k)
+                cg.move(to: sm[i - 1]); cg.addLine(to: sm[i]); cg.strokePath()
+            }
+            let h = sm[sm.count - 1]
+            cg.setShadow(offset: .zero, blur: 14, color: Draw.c(c))
+            cg.setFillColor(Draw.c(0xFFFFF0)); cg.fillEllipse(in: CGRect(x: h.x - 6, y: h.y - 6, width: 12, height: 12))
+            cg.restoreGState()
+        }
+    }
     private var shown: [Int: (p: CGPoint, t: Double)] = [:], recent: [Int: [CGPoint]] = [:], lastRaw: [Int: CGPoint] = [:]
     func smooth(_ key: Int, _ target: CGPoint, _ t: Double) -> CGPoint {
         if let s = shown[key], t >= s.t, t - s.t < 0.5, hypot(target.x - s.p.x, target.y - s.p.y) < 4 {
@@ -73,6 +128,7 @@ final class AppOverlay {
         let sc = score ?? OverlayTimeline.Score(sets: si.sets, games: si.games, points: si.points, server: si.server, aNear: si.aNear)
         func pid(_ near: Bool) -> Int { near == sc.aNear ? 0 : 1 }
         if L.contains(.courtLines), f.H != nil { courtLines(cg, f) }
+        if L.contains(.trail), !balls.isEmpty { trail(cg, f, t) }
         if L.contains(.dots) {
             let Z = f.shots.compactMap { s -> (t: Double, p: [Double], near: Bool)? in guard let d = s.dot, let bt = s.bounceTime else { return nil }; return (bt + 0.35, d, s.nearHitter) }
             if let c = Z.last(where: { $0.t <= t }), t - c.t < 2.5, let p = ip(f, c.p[0], c.p[1]) {
@@ -154,10 +210,10 @@ final class AppOverlay {
                 for (pp, near) in [(f.near, true), (f.far, false)] { if let q = pp { Draw.dot(cg, rd.p(q.x, min(24.77, max(-1, q.y))), 7, cols[pid(near)]) } }
             }
             if L.contains(.speed), let s = f.shots.last(where: { $0.speed != nil && ($0.bounceTime ?? $0.time) + 0.35 <= t }), t - ((s.bounceTime ?? s.time) + 0.35) < 3.5, let v = s.speed {
-                speedCard(cg, CGRect(x: 1280 - 22 - 170, y: rd.y0 + rd.h + 8, width: 170, height: 66), s, v, f, cols[pid(s.nearHitter)])
+                Self.speedBox(cg, at: CGPoint(x: 1256 - Self.speedBoxSize.width, y: 666 - Self.speedBoxSize.height), speed: v, bounceIn: s.bounceIn, unit: f.mph ? "mph" : "km/h")
             }
         } else if L.contains(.speed), let s = f.shots.last(where: { $0.speed != nil && ($0.bounceTime ?? $0.time) + 0.35 <= t }), t - ((s.bounceTime ?? s.time) + 0.35) < 3.5, let v = s.speed {
-            speedCard(cg, CGRect(x: 40, y: tagY, width: 170, height: 66), s, v, f, cols[pid(s.nearHitter)])
+            Self.speedBox(cg, at: CGPoint(x: 1256 - Self.speedBoxSize.width, y: 666 - Self.speedBoxSize.height), speed: v, bounceIn: s.bounceIn, unit: f.mph ? "mph" : "km/h")
         }
         if let st = ts {
             if L.contains(.call), let c = st.call, t - c.at >= 0, t < (st.callEnd ?? c.at + 1.8) {
@@ -177,12 +233,19 @@ final class AppOverlay {
         cg.strokePath()
     }
 
-    func speedCard(_ cg: CGContext, _ bx: CGRect, _ s: ShotRecord, _ v: Int, _ f: DemoFrame, _ col: CGColor) {
-        Draw.rr(cg, bx, 16, Draw.c(0x14161C, 0.6))
-        let sub = s.category != "serve" && s.category != "feed" ? (s.spin.flatMap { ["flat": "平击", "slice": "切削", "topspin": "上旋"][$0] } ?? "") : (s.serveSide.flatMap { ["deuce": "平分区", "ad": "占先区"][$0] } ?? "")
-        Draw.text(cg, (s.nearHitter ? "近端" : "远端") + (sub.isEmpty ? "" : " · " + sub), bx.minX + 14, bx.minY + 24, 14, col)
-        Draw.text(cg, Draw.catName[s.category] ?? s.category, bx.minX + 14, bx.minY + 54, 22, Draw.white)
-        Draw.text(cg, "\(v)", bx.maxX - 12, bx.minY + 40, 32, Draw.white, align: 2)
-        Draw.text(cg, f.mph ? "mph" : "km/h", bx.maxX - 12, bx.minY + 58, 12, Draw.c(0xFFFFFF, 0.6), align: 2)
+    static let speedNum = Draw.font("DINAlternate-Bold", 80), speedUnit = Draw.font("DINAlternate-Bold", 21), speedTag = Draw.font("PingFangSC-Semibold", 17)
+    static let speedNumW = Draw.width("188", speedNum)
+    static let speedBoxSize = CGSize(width: (speedNumW + 104).rounded(), height: 92)
+    static func speedBox(_ cg: CGContext, at o: CGPoint, speed v: Int, bounceIn: Bool?, unit: String) {
+        let bx = CGRect(origin: o, size: speedBoxSize)
+        Draw.rr(cg, bx, 10, Draw.c(0x262826, 0.88))
+        let col = bx.minX + 10 + speedNumW + 14
+        LockedUI.text(cg, "\(v)", col - 12, bx.minY + 76, speedNum, Draw.c(0xEEEEE8), align: 2, italic: true)
+        if let b = bounceIn {
+            let s = b ? "界内" : "出界", w = Draw.width(s, speedTag) + 16
+            Draw.rr(cg, CGRect(x: col, y: bx.minY + 17, width: w, height: 26), 6, b ? Draw.c(0x7CC448) : Draw.c(0xE2483C))
+            LockedUI.text(cg, s, col + 8, bx.minY + 36, speedTag, Draw.c(0x161E10))
+        }
+        LockedUI.text(cg, unit, col, bx.minY + 72, speedUnit, Draw.c(0xE1E1DC), italic: true)
     }
 }

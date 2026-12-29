@@ -218,17 +218,17 @@ struct ThinBar<Menu: View>: View {
 struct SpeedCard: View {
     let shot: ShotRecord
     let unit: String
+    var scale: CGFloat = 0.6
     var body: some View {
         if let v = speedShown(shot.speed, from: unit) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text("\(v)").font(.system(size: 40, weight: .heavy).monospacedDigit()).foregroundStyle(Color.lime)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(unitName()).font(.system(size: 14.5, weight: .semibold))
-                    Text((shot.nearHitter ? "近端 · " : "远端 · ") + shotName(shot.category) + (shot.bounceIn.map { $0 ? " · 界内" : " · 出界" } ?? "")).font(.system(size: 14.5)).opacity(0.8)
+            let sz = AppOverlay.speedBoxSize
+            Canvas { ctx, _ in
+                ctx.withCGContext { cg in
+                    cg.scaleBy(x: scale, y: scale)
+                    AppOverlay.speedBox(cg, at: .zero, speed: v, bounceIn: shot.bounceIn, unit: showMph() ? "mph" : "km/h")
                 }
-                .foregroundStyle(.white)
             }
-            .padding(.horizontal, 16).padding(.vertical, 8).glass(20, dark: true)
+            .frame(width: sz.width * scale, height: sz.height * scale)
         }
     }
 }

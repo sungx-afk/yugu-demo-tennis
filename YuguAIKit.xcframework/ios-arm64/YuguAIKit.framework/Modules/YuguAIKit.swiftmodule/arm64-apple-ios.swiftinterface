@@ -321,6 +321,11 @@ final public class Engine {
     get
     set
   }
+  final public var keepBallPaths: Swift::Bool
+  final public var ballPaths: [YuguAIKit::BallPath] {
+    get
+  }
+  final public func flushBallPaths()
   final public var flightLog: [Swift::Double] {
     get
   }
@@ -574,6 +579,18 @@ public struct PlayerBox : Swift::Codable, Swift::Equatable {
     get
   }
   public static func == (a: YuguAIKit::PlayerBox, b: YuguAIKit::PlayerBox) -> Swift::Bool
+  public func encode(to encoder: any Swift::Encoder) throws
+  public init(from decoder: any Swift::Decoder) throws
+}
+public struct BallBounce : Swift::Codable, Swift::Sendable {
+  public var t: Swift::Double, x: Swift::Double, y: Swift::Double, courtX: Swift::Double, courtY: Swift::Double
+  public func encode(to encoder: any Swift::Encoder) throws
+  public init(from decoder: any Swift::Decoder) throws
+}
+public struct BallPath : Swift::Codable, Swift::Sendable {
+  public var t: [Swift::Double], x: [Swift::Double], y: [Swift::Double]
+  public var near: Swift::Bool
+  public var bounces: [YuguAIKit::BallBounce]
   public func encode(to encoder: any Swift::Encoder) throws
   public init(from decoder: any Swift::Decoder) throws
 }

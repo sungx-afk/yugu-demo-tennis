@@ -216,6 +216,7 @@ import YuguAIKit
         report(0, "加载模型…")
         let engine = try await Engine(modelsDir: EnginePaths.models)
         engine.ballSync = true
+        engine.keepBallPaths = true
         let np = item.doubles ? 4 : 2
         let tutor = TutorModels(path: EnginePaths.tutor + "/tutor.json").map { Tutor(models: $0, lefty: !rightHanded) }
         let processor = Processor(engine: engine, rightHanded: rightHanded, mph: mph, fps: fps, size: size, tutor: tutor, doubles: item.doubles, demoID: np == 4 ? "ids" : "distance")
@@ -313,6 +314,7 @@ import YuguAIKit
             if i % (stride * 10) == 0, duration > 0 { report(min(0.97, t / duration), "AI 正在看球、认人、数每一拍…") }
         }
         engine.flights = true; engine.wantPose = poseOn
+        engine.flushBallPaths(); overlay.setBalls(engine.ballPaths)
         if Task.isCancelled { throw Fail(errorDescription: "已取消") }
         if i == 0 { throw Fail(errorDescription: "这个视频的格式手机读不了（例如 AV1 编码），请用相机录的视频或先转成普通格式") }
         report(0.97, "整理结果…")

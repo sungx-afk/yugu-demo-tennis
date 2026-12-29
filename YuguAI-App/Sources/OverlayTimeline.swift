@@ -24,6 +24,7 @@ struct OverlayTimeline: Codable {
         var tu: Tut?
     }
     struct Cue: Codable { var kind: Int; var at: Double }
+    struct Ball: Codable { var t: [Double]; var xy: [Float]; var near: Bool; var b: [[Double]] }
 
     var format = Self.format
     var engine: String
@@ -33,7 +34,8 @@ struct OverlayTimeline: Codable {
     var steps: [Step] = []
     var scores: [Score] = []
     var cues: [Cue] = []
-    enum CodingKeys: String, CodingKey { case format, engine, rightHanded, doubles, youSide, steps, scores, cues }
+    var balls: [Ball]?
+    enum CodingKeys: String, CodingKey { case format, engine, rightHanded, doubles, youSide, steps, scores, cues, balls }
 
 
     final class Recorder {
@@ -42,6 +44,12 @@ struct OverlayTimeline: Codable {
         init(rightHanded: Bool, doubles: Bool) { tl = OverlayTimeline(engine: OverlayTimeline.engineStamp, rightHanded: rightHanded, doubles: doubles, youSide: doubles ? Library.youSideSetting : -1) }
         static func r(_ v: Double, _ k: Double = 100) -> Double { (v * k).rounded() / k }
         static func sig6(_ v: Double) -> Double { v == 0 || !v.isFinite ? v : Double(String(format: "%.6g", v)) ?? v }
+        func setBalls(_ p: [BallPath]) {
+            tl.balls = p.map { q in
+                Ball(t: q.t.map { Self.r($0, 1000) }, xy: zip(q.x, q.y).flatMap { [Float(Self.r($0.0, 10)), Float(Self.r($0.1, 10))] }, near: q.near,
+                     b: q.bounces.map { [Self.r($0.t, 1000), Self.r($0.courtX, 100), Self.r($0.courtY, 100)] })
+            }
+        }
         func add(_ f: DemoFrame, tutor ts: TutorState?, hints: [Tutor.Hint]) {
             let r = Self.r
             var s = Step(t: r(f.time, 1000), H: f.H?.map(Self.sig6), b: f.boxes.compactMap { b in b.court.map { Box(id: b.id, x: Float(r($0.x, 100)), y: Float(r($0.y, 100)), you: b.isYou, side: b.side) } })

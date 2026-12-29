@@ -225,7 +225,7 @@ struct UnifiedPlayer: View {
     }
 
     var exportSheet: some View {
-        PlayerExportSheet(req: req, job: job, purpose: $jobPurpose, hasLayers: tl != nil && !plain) { url in
+        PlayerExportSheet(req: req, job: job, purpose: $jobPurpose, hasLayers: tl != nil && !plain, hasTrail: !(tl?.balls ?? []).isEmpty) { url in
             if jobPurpose == 1 { shareItem = ShareFile(url: url) }
         }
         .environmentObject(lib).environmentObject(account)
@@ -289,6 +289,7 @@ struct PlayerExportSheet: View {
     @ObservedObject var job: LayerRender
     @Binding var purpose: Int
     let hasLayers: Bool
+    var hasTrail = false
     let done: (URL) -> Void
     @Environment(\.dismiss) var dismiss
     @State private var layers: OverlayLayers = []
@@ -303,7 +304,7 @@ struct PlayerExportSheet: View {
             Text(hasLayers ? "选好要画在视频上的图层，生成一段新视频\(purpose == 1 ? "后打开分享" : "存进相册")。" : "把这段视频\(purpose == 1 ? "分享出去" : "存进相册")。").font(.system(size: 15)).foregroundStyle(Color.sub)
             if hasLayers {
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
-                    ForEach(LayerInfo.all.filter { $0.layer != .cue && $0.layer != .call }) { l in
+                    ForEach(LayerInfo.all.filter { $0.layer != .cue && $0.layer != .call } + (hasTrail ? [LayerInfo.trail] : [])) { l in
                         let on = shown(l.layer)
                         let locked = l.layer == .speed && !account.isMember
                         Button { toggle(l.layer) } label: {

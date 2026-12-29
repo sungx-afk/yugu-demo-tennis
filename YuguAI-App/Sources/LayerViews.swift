@@ -22,6 +22,7 @@ struct LayerInfo: Identifiable {
         .init(id: 7, layer: .rally, name: "回合", icon: "number"),
         .init(id: 8, layer: .shots, name: "拍数", icon: "tennis.racket"),
     ]
+    static let trail = LayerInfo(id: 11, layer: .trail, name: "球轨迹", icon: "point.topleft.down.curvedto.point.bottomright.up")
 }
 
 struct LayerBar: View {
@@ -154,6 +155,7 @@ struct LayerCanvas: View {
         let black = CIImage(color: .black).cropped(to: CGRect(x: 0, y: 0, width: W, height: H))
         let overlay = AppOverlay()
         overlay.doubles = item.doubles
+        overlay.balls = tl.balls ?? []
         let shots = shotsShown(item.shots, from: item.unit)
         let space = CGColorSpace(name: CGColorSpace.sRGB)!
         var i = 0
