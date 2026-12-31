@@ -240,7 +240,7 @@ struct TrainingSessionView: View {
             Color.black.ignoresSafeArea()
             CameraPreview(session: runner.camera.session).ignoresSafeArea()
             if begun {
-            LayerCanvas(runner: runner, layers: lib.layers.subtracting([.speed, .score])).ignoresSafeArea()
+            LayerCanvas(runner: runner, layers: lib.trainLayers.subtracting([.speed, .score, .trail])).ignoresSafeArea()
             VideoChrome(tl: {
                 ChromeButton(icon: "xmark") { stop() }
             }, bl: {
@@ -252,7 +252,7 @@ struct TrainingSessionView: View {
                 }
             }, br: {
                 EmptyView()
-            }, showBar: showBar, closeBar: { withAnimation { showBar = false } })
+            }, showBar: showBar, closeBar: { withAnimation { showBar = false } }, train: true)
             } else {
                 StartGate(cam: runner.camera, ready: runner.ready && !ending, waiting: runner.status) {
                     guard runner.ready, !ending else { return }
@@ -272,10 +272,11 @@ struct TrainingSessionView: View {
             shown.on = true; setLandscape(true); Awake.hold()
             guard !shown.started else { return }
             shown.started = true
-            runner.camera.record = false; runner.camera.start(); runner.splitOn = lib.layers.contains(.cue); runner.callOn = lib.layers.contains(.call)
+            lib.trainLayers.formUnion([.cue, .call])
+            runner.camera.record = false; runner.camera.start(); runner.splitOn = true; runner.callOn = true
             shown.boot = Task { await boot() }
         }
-        .onChange(of: lib.layers) { _, l in runner.splitOn = l.contains(.cue); runner.callOn = l.contains(.call) }
+        .onChange(of: lib.trainLayers) { _, l in runner.splitOn = l.contains(.cue); runner.callOn = l.contains(.call) }
         .onDisappear {
             Awake.release()
             shown.on = false

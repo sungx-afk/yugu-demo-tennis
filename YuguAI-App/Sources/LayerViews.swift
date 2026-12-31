@@ -28,16 +28,18 @@ struct LayerInfo: Identifiable {
 struct LayerBar: View {
     @EnvironmentObject var lib: Library
     @ObservedObject var account = Account.shared
+    var train = false
     var body: some View {
+        let set = train ? lib.trainLayers : lib.layers
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                ForEach(LayerInfo.all) { l in
+                ForEach(train ? LayerInfo.all.filter { $0.layer != .speed && $0.layer != .score } : LayerInfo.all) { l in
                     let locked = l.layer == .speed && !account.isMember
-                    let on = lib.layerShown(l.layer) && !locked
-                    let waiting = l.layer == .path && lib.layers.contains(.path) && !lib.layers.contains(.court)
+                    let on = lib.layerShown(l.layer, train: train) && !locked
+                    let waiting = l.layer == .path && set.contains(.path) && !set.contains(.court)
                     Button {
                         if locked { _ = account.unlock(.speed); return }
-                        withAnimation(.spring(duration: 0.25)) { lib.toggleLayer(l.layer) }
+                        withAnimation(.spring(duration: 0.25)) { lib.toggleLayer(l.layer, train: train) }
                     } label: {
                         HStack(spacing: 6) { Image(systemName: locked ? "lock.fill" : l.icon); Text(waiting ? l.name + " · 需球场图" : l.name) }
                             .font(.system(size: 15, weight: .semibold))
@@ -228,6 +230,7 @@ struct VideoChrome<TL: View, BL: View, TR: View, BR: View>: View {
     @ViewBuilder let br: () -> BR
     let showBar: Bool
     var closeBar: () -> Void = {}
+    var train = false
     var body: some View {
         GeometryReader { g in
             let W = g.size.width, H = g.size.height
@@ -242,7 +245,7 @@ struct VideoChrome<TL: View, BL: View, TR: View, BR: View>: View {
                         .padding(.vertical, 28)
                         .frame(width: side, height: H).position(x: W - side / 2, y: H / 2)
                     if showBar {
-                        LayerBar().frame(width: vw - 40).position(x: W / 2, y: H - 96)
+                        LayerBar(train: train).frame(width: vw - 40).position(x: W / 2, y: H - 96)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
                 } else {
@@ -254,7 +257,7 @@ struct VideoChrome<TL: View, BL: View, TR: View, BR: View>: View {
                         .padding(.horizontal, 16)
                         .frame(width: W).position(x: W / 2, y: min(H - 80, top + vh + max(40, (H - top - vh) / 2)))
                     if showBar {
-                        LayerBar().padding(.horizontal, 12).frame(width: W).position(x: W / 2, y: min(top + vh + 40, H - 150))
+                        LayerBar(train: train).padding(.horizontal, 12).frame(width: W).position(x: W / 2, y: min(top + vh + 40, H - 150))
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
                 }

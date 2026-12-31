@@ -19,7 +19,7 @@ struct PickedMovie: Transferable {
     }
 }
 
-enum VRoute: Hashable { case detail(UUID), reanalyze(UUID), tag(UUID), clips(UUID), stats(UUID), coach(UUID), reel(UUID), verify(UUID), player(UUID, Int), made(UUID, MadeKind) }
+enum VRoute: Hashable { case detail(UUID), reanalyze(UUID), tag(UUID), clips(UUID), stats(UUID), coach(UUID), reel(UUID), verify(UUID), player(UUID, Int), made(UUID, MadeKind), madeFor(UUID, MadeKind, Int) }
 
 struct VideosTab: View {
     @EnvironmentObject var lib: Library
@@ -73,6 +73,7 @@ struct VideosTab: View {
                 case .coach(let id): MadeVideoView(id: id, kind: .coach)
                 case .reel(let id): MadeVideoView(id: id, kind: .reel)
                 case .made(let id, let k): MadeVideoView(id: id, kind: k)
+                case .madeFor(let id, let k, let pid): MadeVideoView(id: id, kind: k, pid: pid)
                 case .verify(let id): VerifyView(id: id)
                 }
             }

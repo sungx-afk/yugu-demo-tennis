@@ -19,6 +19,13 @@ struct SessionResult {
     var videoPath: String?
 }
 
+struct NearSet {
+    var t: Double
+    var H: [Double]?
+    var items: [(CGRect, PlayerPose)]
+    var emb: [[Float]?] = []
+}
+
 actor Processor {
     let engine: Engine
     let logic = SessionLogic()
@@ -47,7 +54,19 @@ actor Processor {
     func addFrame(_ buf: CVPixelBuffer, time: Double) { engine.addFrame(copyPixelBuffer(buf), time: time) }
     func setLatency(_ s: Double) { tutor?.latency = s }
     func enableReplay() { collectReplay = true; engine.wantPose = true }
+    var collectNear = false
+    private(set) var nearSets: [NearSet] = []
+    private var anchors: [Double] = []
+    func enableNearAll(anchors a: [Double] = []) { collectNear = true; engine.wantPose = true; anchors = a }
+    func nearData() async -> [NearSet] { await settle(); return nearSets }
     func poseOnly(_ buf: CVPixelBuffer, time: Double) async {
+        if collectNear {
+            guard let l = nearSets.last, time - l.t < 0.5 else { return }
+            var it: [(CGRect, PlayerPose)] = []
+            for (r, _) in l.items { if let p = await engine.poseOnly(native: buf, time: time, near: r) { it.append((r, p)) } }
+            nearSets.append(NearSet(t: time, H: l.H, items: it))
+            return
+        }
         guard collectReplay, let near = replayTrack.lastNear, let p = await engine.poseOnly(native: buf, time: time, near: near) else { return }
         replayTrack.addPose(time, p, box: near, H: replayTrack.lastH)
     }
@@ -57,6 +76,17 @@ actor Processor {
         guard let obs = try? await engine.push(native: buf, index: index, time: time) else { return (logic.state, nil, [], tutor?.state) }
         for f in engine.pollFlights(now: time) { logic.setFlightSpeed(time: f.t, kmh: f.v0, serve: f.serve, onlyServe: f.only) }
         if collectReplay { replayTrack.add(obs) }
+        if collectNear {
+            let nb = (obs.boxes ?? []).filter { $0.courtSide == 0 }.sorted { $0.rect.height > $1.rect.height }.prefix(3)
+            var it: [(CGRect, PlayerPose)] = []
+            for (k, b) in nb.enumerated() {
+                if k == 0, let np = obs.nearPose { it.append((b.rect, np)) }
+                else if let p = await engine.poseOnly(native: buf, time: time, near: b.rect) { it.append((b.rect, p)) }
+            }
+            var em: [[Float]?] = []
+            if anchors.contains(where: { abs($0 - time) < 0.12 }) { for (r, _) in it { em.append(await engine.appearance(of: r, at: time)) } }
+            nearSets.append(NearSet(t: time, H: obs.courtToImage, items: it, emb: em))
+        }
         queue.append((obs, time))
         await drain()
         let h = hintsOut; hintsOut = []

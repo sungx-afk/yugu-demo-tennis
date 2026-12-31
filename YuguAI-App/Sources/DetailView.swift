@@ -81,8 +81,14 @@ struct VideoDetailView: View {
                     if !(v.analyzed && v.players.isEmpty) {
                         section("AI", 0.12) {
                             MadeRow(id: v.id, kind: .reel, path: $path, locked: !account.isMember)
-                            if v.doubles { row("figure.tennis", .gray, "AI 教练讲解", "目前只支持单打视频") {} .disabled(true).opacity(0.6) }
-                            else {
+                            if v.doubles {
+                                let pids = v.players.map(\.id).filter { pid in v.shots.indices.contains { $0 < v.shotPlayer.count && v.shotPlayer[$0] == pid && v.shots[$0].nearHitter } }
+                                if pids.isEmpty { row("figure.tennis", .gray, "AI 教练讲解", "这段视频里没有近端球员的击球") {} .disabled(true).opacity(0.6) }
+                                ForEach(pids, id: \.self) { pid in
+                                    Text("\(v.players.first { $0.id == pid }?.name ?? "球员") · 近端").font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.sub).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 4).padding(.top, 4)
+                                    ForEach(MadeKind.coachKinds, id: \.self) { k in MadeRow(id: v.id, kind: k, path: $path, locked: !account.isMember, pid: pid) }
+                                }
+                            } else {
                                 ForEach(MadeKind.coachKinds, id: \.self) { k in MadeRow(id: v.id, kind: k, path: $path, locked: !account.isMember) }
                             }
                         }
@@ -283,30 +289,32 @@ struct MadeRow: View {
     @Binding var path: [VRoute]
     @ObservedObject var job: MadeJob
     var locked = false
-    init(id: UUID, kind: MadeKind, path: Binding<[VRoute]>, locked: Bool = false) { self.id = id; self.kind = kind; _path = path; self.locked = locked; job = MadeJob.job(kind, id) }
+    let pid: Int
+    init(id: UUID, kind: MadeKind, path: Binding<[VRoute]>, locked: Bool = false, pid: Int = -1) { self.id = id; self.kind = kind; _path = path; self.locked = locked; self.pid = pid; job = MadeJob.job(kind, id, pid: pid) }
     var body: some View {
         let v = lib.item(id)
-        let file = v.flatMap { MadeJob.file(kind, $0) }
+        let file = v.flatMap { MadeJob.file(kind, $0, pid: pid) }
         let name = kind.label
-        let near = v.map { it in it.shots.filter { $0.nearHitter && $0.category == kind.cat }.count } ?? 0
-        let n = kind.cat.flatMap { c in v?.coachUsable?[c] } ?? near
+        let near = v.map { it in it.shots.indices.filter { i in it.shots[i].nearHitter && it.shots[i].category == kind.cat && (pid < 0 || (i < it.shotPlayer.count && it.shotPlayer[i] == pid)) }.count } ?? 0
+        let n = pid >= 0 ? near : kind.cat.flatMap { c in v?.coachUsable?[c] } ?? near
+        let who = pid >= 0 ? (v?.players.first { $0.id == pid }?.name ?? "这位球员") : "近端球员"
         let none = kind.isCoach && kind != .coach && file == nil && !job.active && n == 0 && (v?.analyzed ?? false)
         let cn = kind == .coachServe ? "发球" : kind == .coachFH ? "正手" : "反手"
         let sub: String = {
-            if file != nil { return kind.isCoach ? "竖屏 · 近端球员慢动作纠正 · 男声讲解" : "精彩的球和回合 · 配乐" }
-            if none { return near == 0 ? "这段视频里没有近端球员的\(cn)" : "近端球员的\(cn)都没拍完整，讲不了" }
+            if file != nil { return kind.isCoach ? "竖屏 · \(who)慢动作纠正 · 男声讲解" : "精彩的球和回合 · 配乐" }
+            if none { return near == 0 ? "这段视频里没有\(who)的\(cn)" : "\(who)的\(cn)都没拍完整，讲不了" }
             if let f = job.failed { return f }
             if job.active { return job.stage + " \(Int(job.progress * 100))%" }
             switch kind {
-            case .coachServe: return (n > 0 ? "可讲解 \(n) 个发球 · " : "") + "球速 · 落点 · 发球后回位 · 动力链"
-            case .coachFH, .coachBH: return (n > 0 ? "可讲解 \(n) 拍 · " : "") + "垫步 · 侧身 · 击球点 · 动力链 · 收拍跟上"
+            case .coachServe: return (n > 0 ? (pid >= 0 ? "近端 \(n) 个发球 · " : "可讲解 \(n) 个发球 · ") : "") + "球速 · 落点 · 发球后回位 · 动力链"
+            case .coachFH, .coachBH: return (n > 0 ? (pid >= 0 ? "近端 \(n) 拍 · " : "可讲解 \(n) 拍 · ") : "") + "垫步 · 侧身 · 击球点 · 动力链 · 收拍跟上"
             case .coach: return "AI 挑出近端球员最清楚的几拍，慢动作讲解哪里要改"
             case .reel: return "AI 挑出最快的球和最长的回合，剪成一段带音乐的视频"
             }
         }()
         Button {
             if locked { _ = Account.shared.unlock(kind.isCoach ? .motion : .speed); return }
-            path.append(kind == .reel ? .reel(id) : kind == .coach ? .coach(id) : .made(id, kind))
+            path.append(kind == .reel ? .reel(id) : kind == .coach ? .coach(id) : pid >= 0 ? .madeFor(id, kind, pid) : .made(id, kind))
         } label: {
             HStack(spacing: 14) {
                 ZStack {

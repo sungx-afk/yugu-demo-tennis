@@ -15,17 +15,23 @@ enum MadeKind: String {
 
 @MainActor final class MadeJob: ObservableObject {
     static var running: [String: MadeJob] = [:]
-    static func job(_ kind: MadeKind, _ id: UUID) -> MadeJob {
-        let k = kind.rawValue + id.uuidString
+    static func job(_ kind: MadeKind, _ id: UUID, pid: Int = -1) -> MadeJob {
+        let k = kind.rawValue + (pid >= 0 ? "#\(pid)" : "") + id.uuidString
         if let j = running[k] { return j }
-        let j = MadeJob(kind); running[k] = j; return j
+        let j = MadeJob(kind, pid: pid); running[k] = j; return j
     }
-    static func file(_ kind: MadeKind, _ v: VideoItem) -> URL? {
-        guard let n = kind == .reel ? v.reelFile : kind == .coach ? v.coachFile : kind.cat.flatMap({ v.coachFiles?[$0] }) else { return nil }
+    static func coachKey(_ cat: String, _ pid: Int) -> String { pid >= 0 ? "\(cat)#\(pid)" : cat }
+    static func sig(_ v: VideoItem, _ cat: String, _ pid: Int) -> String {
+        let ts = v.shots.indices.filter { $0 < v.shotPlayer.count && v.shotPlayer[$0] == pid && v.shots[$0].nearHitter && v.shots[$0].category == cat }.map { String(format: "%.2f", v.shots[$0].time) }
+        return (v.players.first { $0.id == pid }?.name ?? "") + "|" + ts.joined(separator: ",")
+    }
+    static func file(_ kind: MadeKind, _ v: VideoItem, pid: Int = -1) -> URL? {
+        if pid >= 0, let cat = kind.cat, v.coachSigs?[coachKey(cat, pid)] != sig(v, cat, pid) { return nil }
+        guard let n = kind == .reel ? v.reelFile : kind == .coach ? v.coachFile : kind.cat.flatMap({ v.coachFiles?[coachKey($0, pid)] }) else { return nil }
         let u = Library.url(n)
         return FileManager.default.fileExists(atPath: u.path) ? u : nil
     }
-    static var paused: [(MadeKind, UUID)] = []
+    static var paused: [(MadeKind, UUID, Int)] = []
     static var claims = 0
     static var sceneActive = true
     static func foreground(except keep: MadeJob? = nil) {
@@ -33,7 +39,7 @@ enum MadeKind: String {
         Analyzer.pauseAll()
         for (k, j) in running where j.active && j !== keep {
             j.stop()
-            if let id = UUID(uuidString: String(k.dropFirst(j.kind.rawValue.count))) { paused.append((j.kind, id)) }
+            if let id = UUID(uuidString: String(k.suffix(36))) { paused.append((j.kind, id, j.pid)) }
         }
     }
     static func background(lib: Library) {
@@ -45,16 +51,15 @@ enum MadeKind: String {
     static func stopAll() {
         for (k, j) in running where j.active {
             j.stop()
-            if let id = UUID(uuidString: String(k.dropFirst(j.kind.rawValue.count))) { paused.append((j.kind, id)) }
+            if let id = UUID(uuidString: String(k.suffix(36))) { paused.append((j.kind, id, j.pid)) }
         }
     }
     static func resumePaused(lib: Library) {
         let p = paused; paused = []
-        for (kind, id) in p { if let v = lib.item(id) { job(kind, id).retry(v, lib: lib) } }
+        for (kind, id, pid) in p { if let v = lib.item(id) { job(kind, id, pid: pid).retry(v, lib: lib) } }
     }
     static func discard(_ id: UUID) {
-        for k in [MadeKind.reel, .coach] + MadeKind.coachKinds {
-            let key = k.rawValue + id.uuidString
+        for key in running.keys where key.hasSuffix(id.uuidString) {
             running[key]?.stop()
             running[key] = nil
         }
@@ -69,6 +74,7 @@ enum MadeKind: String {
     }
 
     let kind: MadeKind
+    let pid: Int
     @Published var progress = 0.0
     @Published var stage = "排队中：等上一个 AI 任务做完…"
     @Published var url: URL?
@@ -83,7 +89,7 @@ enum MadeKind: String {
         claimed = true
         MadeJob.foreground(except: self)
     }
-    init(_ kind: MadeKind) { self.kind = kind }
+    init(_ kind: MadeKind, pid: Int = -1) { self.kind = kind; self.pid = pid }
     var active: Bool { started && url == nil && failed == nil }
 
     func stop() {
@@ -94,11 +100,11 @@ enum MadeKind: String {
 
     func start(_ v: VideoItem, lib: Library) {
         guard !started else { return }
-        if let u = Self.file(kind, v) { url = u; return }
+        if let u = Self.file(kind, v, pid: pid) { url = u; return }
         started = true
         run += 1
-        let myRun = run, id = v.id, kind = kind, rh = lib.rightHanded, mph = lib.mph
-        let name = "\(v.id.uuidString)_\(kind.rawValue)_\(UUID().uuidString.prefix(6)).mp4"
+        let myRun = run, id = v.id, kind = kind, pid = pid, rh = lib.rightHanded, mph = lib.mph
+        let name = "\(v.id.uuidString)_\(kind.rawValue)\(pid >= 0 ? "_p\(pid)" : "")_\(UUID().uuidString.prefix(6)).mp4"
         stage = "排队中：等上一个 AI 任务做完…"
         task = Task {
             do { try await HeavyGate.shared.acquire() } catch {
@@ -111,13 +117,17 @@ enum MadeKind: String {
                 stage = kind.isCoach ? "AI 正在看你的动作…" : "AI 正在找精彩的球…"
                 do {
                     let item = lib.item(id) ?? v
-                    if kind.isCoach { try await Self.coach(item, rh: rh, mph: mph, category: kind.cat, out: Library.url(name), job: self) }
+                    if kind.isCoach, pid >= 0, let cat = kind.cat { try await Self.coachPlayer(item, pid: pid, rh: rh, mph: mph, category: cat, out: Library.url(name), job: self) }
+                    else if kind.isCoach { try await Self.coach(item, rh: rh, mph: mph, category: kind.cat, out: Library.url(name), job: self) }
                     else { try await Self.reel(item, rh: rh, mph: mph, out: Library.url(name), job: self) }
                     guard myRun == run, !Task.isCancelled else { throw CancellationError() }
                     guard var it = lib.item(id) else { throw Fail(errorDescription: "视频已删除") }
                     let old: String?
                     if kind == .reel { old = it.reelFile; it.reelFile = name }
-                    else if let cat = kind.cat { old = it.coachFiles?[cat]; var d = it.coachFiles ?? [:]; d[cat] = name; it.coachFiles = d }
+                    else if let cat = kind.cat {
+                        let key = Self.coachKey(cat, pid); old = it.coachFiles?[key]; var d = it.coachFiles ?? [:]; d[key] = name; it.coachFiles = d
+                        if pid >= 0 { var g = it.coachSigs ?? [:]; g[key] = Self.sig(item, cat, pid); it.coachSigs = g }
+                    }
                     else { old = it.coachFile; it.coachFile = name }
                     lib.upsert(it)
                     if let old, old != name { try? FileManager.default.removeItem(at: Library.url(old)) }
@@ -141,14 +151,16 @@ enum MadeKind: String {
 
     struct Fail: LocalizedError { let errorDescription: String? }
 
-    nonisolated static func pass(_ video: URL, rh: Bool, mph: Bool, replay: Bool, doubles: Bool = false, ranges: [(Double, Double)]? = nil, report: @escaping (Double) -> Void) async throws -> (Engine, Processor, ReelTrack) {
+    nonisolated static func pass(_ video: URL, rh: Bool, mph: Bool, replay: Bool, doubles: Bool = false, nearAll: Bool = false, anchors: [Double] = [], ranges: [(Double, Double)]? = nil, report: @escaping (Double) -> Void) async throws -> (Engine, Processor, ReelTrack) {
         let engine = try await Engine(modelsDir: EnginePaths.models)
         let asset = AVURLAsset(url: video)
         guard let tr = try await asset.loadTracks(withMediaType: .video).first else { throw Fail(errorDescription: "视频里没有画面") }
-        let fps = Double(try await tr.load(.nominalFrameRate)), size = try await tr.load(.naturalSize)
+        let fps = Double(try await tr.load(.nominalFrameRate)), nat = try await tr.load(.naturalSize)
+        let k = min(1, 1920 / max(1, max(nat.width, nat.height)))
+        let size = CGSize(width: Int((nat.width * k / 2).rounded()) * 2, height: Int((nat.height * k / 2).rounded()) * 2)
         let dur = max(1, try await asset.load(.duration).seconds)
         let p = Processor(engine: engine, rightHanded: rh, mph: mph, fps: fps, size: size, tutor: nil, doubles: doubles, demoID: nil)
-        if replay { await p.enableReplay() }
+        if nearAll { await p.enableNearAll(anchors: anchors) } else if replay { await p.enableReplay() }
         let stride = Engine.stride(fps: fps), track = ReelTrack()
         let spans = ranges.map { Self.merge($0, total: dur) } ?? [(0, dur)]
         let work = max(0.001, spans.reduce(0) { $0 + $1.1 - $1.0 })
@@ -157,7 +169,9 @@ enum MadeKind: String {
             try Task.checkCancellation()
             let reader = try AVAssetReader(asset: asset)
             if ranges != nil { reader.timeRange = CMTimeRange(start: CMTime(seconds: a, preferredTimescale: 600), end: CMTime(seconds: b, preferredTimescale: 600)) }
-            let ro = AVAssetReaderTrackOutput(track: tr, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+            var os: [String: Any] = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
+            if k < 1 { os[kCVPixelBufferWidthKey as String] = Int(size.width); os[kCVPixelBufferHeightKey as String] = Int(size.height) }
+            let ro = AVAssetReaderTrackOutput(track: tr, outputSettings: os)
             ro.alwaysCopiesSampleData = false
             reader.add(ro); reader.startReading()
             while !Task.isCancelled, let sb = ro.copyNextSampleBuffer() {
@@ -215,6 +229,86 @@ enum MadeKind: String {
         rb.onProgress = { x in Task { @MainActor in job.progress = 0.5 + 0.45 * x } }
         let raw = FileManager.default.temporaryDirectory.appendingPathComponent("yuguai_coach_raw.mp4")
         try? FileManager.default.removeItem(at: raw); try? FileManager.default.removeItem(at: out)
+        engine.clearFrames()
+        try await rb.render(video: video, track: track, shots: picks, out: raw, engine: engine)
+        if let pack {
+            let ls = rb.voice.timeline.compactMap { d -> ReplayAudio.Line? in
+                guard let t = d["text"] as? String, let f = d["frame"] as? Int64 else { return nil }
+                return ReplayAudio.Line(text: t, at: Double(f) / 30)
+            }
+            try await ReplayAudio.build(video: raw, lines: ls, pack: pack, music: URL(fileURLWithPath: vdir + "coach_music.m4a"), source: video, sourceRange: rb.introRange, out: out)
+        } else { try FileManager.default.moveItem(at: raw, to: out) }
+    }
+
+    nonisolated static func coachPlayer(_ v: VideoItem, pid: Int, rh: Bool, mph: Bool, category: String, out: URL, job: MadeJob) async throws {
+        let video = Library.url(v.file)
+        let cn = ["serve": "发球", "forehand": "正手", "backhand": "反手"][category] ?? "挥拍"
+        let name = v.players.first { $0.id == pid }?.name ?? "这位球员"
+        let look = v.players.first { $0.id == pid }?.appearance
+        let mine = v.shots.indices.filter { i in i < v.shotPlayer.count && v.shotPlayer[i] == pid && v.shots[i].nearHitter && v.shots[i].category == category && v.shots[i].hitBox?.count == 4 }
+        guard !mine.isEmpty else { throw Fail(errorDescription: "这段视频里没有\(name)在近端的\(cn)。") }
+        let asset = AVURLAsset(url: video)
+        guard let tr = try await asset.loadTracks(withMediaType: .video).first else { throw Fail(errorDescription: "视频里没有画面") }
+        let sz = try await tr.load(.naturalSize).applying(try await tr.load(.preferredTransform))
+        let asp = abs(sz.width) / max(1, abs(sz.height))
+        let ranges = mine.map { (v.shots[$0].time - 6.4, (v.shots[$0].bounceTime ?? v.shots[$0].time) + 3.0) }
+        let (engine, p, _) = try await pass(video, rh: rh, mph: mph, replay: true, doubles: true, nearAll: true, anchors: mine.map { v.shots[$0].time }, ranges: ranges) { x in Task { @MainActor in job.progress = x * 0.5 } }
+        let sets = await p.nearData()
+        let track = ReplayTrack()
+        var have = Set<Double>()
+        func dist(_ a: CGRect, _ b: CGRect) -> Double { Double(hypot((a.midX - b.midX) * asp, a.midY - b.midY) / max(0.01, b.height)) }
+        for i in mine {
+            let s = v.shots[i], hb = s.hitBox!
+            let ref = CGRect(x: hb[0], y: hb[1], width: hb[2], height: hb[3])
+            let near = sets.indices.filter { !sets[$0].items.isEmpty && abs(sets[$0].t - s.time) < 0.3 }
+            let withLook = near.filter { sets[$0].emb.count == sets[$0].items.count }
+            guard let k0 = (withLook.isEmpty ? near : withLook).min(by: { abs(sets[$0].t - s.time) < abs(sets[$1].t - s.time) }) else { continue }
+            let items = sets[k0].items, em = sets[k0].emb
+            let byBox = items.indices.min { dist(items[$0].0, ref) < dist(items[$1].0, ref) }!
+            var j = dist(items[byBox].0, ref) < 1.0 ? byBox : -1
+            if let look, em.count == items.count {
+                let sim: [Float] = em.map { e in
+                    guard let e else { return -2 }
+                    var dot: Float = 0, nn: Float = 0
+                    for (x, y) in zip(e, look) { dot += x * y; nn += x * x }
+                    return dot / max(1e-6, nn.squareRoot())
+                }
+                if let best = sim.indices.max(by: { sim[$0] < sim[$1] }), sim[best] > -2, j < 0 || (best != j && sim[best] - sim[j] > 0.1) { j = best }
+            }
+            guard j >= 0 else { continue }
+            let pick = items[j]
+            for dir in [-1, 1] {
+                var cur = pick.0, lastT = sets[k0].t, k = dir < 0 ? k0 : k0 + 1
+                while k >= 0 && k < sets.count {
+                    let st = sets[k]
+                    if st.t < s.time - 6.4 || st.t > s.time + 3.0 || abs(st.t - lastT) > 0.5 { break }
+                    if let b = st.items.min(by: { dist($0.0, cur) < dist($1.0, cur) }), dist(b.0, cur) < 0.5 {
+                        cur = b.0; lastT = st.t
+                        if !have.contains(st.t) { have.insert(st.t); track.addPose(st.t, b.1, box: b.0, H: st.H) }
+                    }
+                    k += dir
+                }
+            }
+        }
+        let shots = mine.map { i -> ShotRecord in var s = v.shots[i]; s.nearHitter = true; return s }
+        let rb = try ReplayBuilder(modelsDir: EnginePaths.models)
+        ReplayBuilder.lefty = !rh
+        ReplayBuilder.mph = mph
+        ReplayBuilder.hitterName = { _ in name }
+        defer { ReplayBuilder.hitterName = nil }
+        rb.style = 2
+        rb.follow = true
+        let vdir = Bundle.main.resourcePath! + "/voice/"
+        let pack = VoicePack(dir: vdir + "pack_male")
+        if let pack { rb.voice = VoiceBank(pack: pack) }
+        let picks = ReplayBuilder.pickShots(shots, track: track, count: rb.maxShots, introSeconds: rb.introSeconds, category: category)
+        rb.oppHits = v.shots.filter { !$0.nearHitter }.map(\.time)
+        guard !picks.isEmpty else { throw Fail(errorDescription: "\(name)的\(cn)都没拍完整，讲不了。") }
+        await MainActor.run { job.stage = "AI 正在生成慢动作讲解…" }
+        rb.onProgress = { x in Task { @MainActor in job.progress = 0.5 + 0.45 * x } }
+        let raw = FileManager.default.temporaryDirectory.appendingPathComponent("yuguai_coach_raw.mp4")
+        try? FileManager.default.removeItem(at: raw); try? FileManager.default.removeItem(at: out)
+        engine.clearFrames()
         try await rb.render(video: video, track: track, shots: picks, out: raw, engine: engine)
         if let pack {
             let ls = rb.voice.timeline.compactMap { d -> ReplayAudio.Line? in
@@ -263,14 +357,16 @@ struct MadeVideoView: View {
     @ObservedObject var job: MadeJob
     @Environment(\.dismiss) var dismiss
     @State var aspect: CGFloat = 9 / 16
-    init(id: UUID, kind: MadeKind) { self.id = id; self.kind = kind; job = MadeJob.job(kind, id) }
+    let pid: Int
+    init(id: UUID, kind: MadeKind, pid: Int = -1) { self.id = id; self.kind = kind; self.pid = pid; job = MadeJob.job(kind, id, pid: pid) }
     var title: String { kind.isCoach ? "AI 教练" : "高光时刻" }
-    var heading: String { kind.cat != nil ? kind.label : kind == .coach ? "AI 慢动作讲解" : "高光时刻" }
+    var who: String? { pid >= 0 ? lib.item(id)?.players.first { $0.id == pid }?.name ?? "这位球员" : nil }
+    var heading: String { kind.cat != nil ? (who.map { "\($0) · " } ?? "") + kind.label : kind == .coach ? "AI 慢动作讲解" : "高光时刻" }
     var desc: String { kind == .coachServe ? "近端发球 · 球速、落点、发球后回位、动力链" : kind.isCoach ? "近端最清楚的几拍 · 垫步、侧身、击球点、动力链、收拍跟上" : "AI 挑出精彩的球和回合，配上音乐" }
     var icon: String { kind.isCoach ? "figure.tennis" : "sparkles" }
     var body: some View {
         VStack(spacing: 18) {
-            if let u = job.url ?? lib.item(id).flatMap({ MadeJob.file(kind, $0) }) {
+            if let u = job.url ?? lib.item(id).flatMap({ MadeJob.file(kind, $0, pid: pid) }) {
                 GeometryReader { g in
                     let w = min(g.size.width, g.size.height * aspect)
                     RoundedPlayer(url: u)
@@ -321,7 +417,7 @@ struct MadeVideoView: View {
                     ProgressRing(progress: job.progress, stage: job.stage, failed: false)
                 }
                 if job.failed == nil {
-                    Text(kind.isCoach ? "AI 挑出近端球员最清楚的几拍，慢动作讲解哪里要改。" : "AI 挑出精彩的球和回合，剪成一段带音乐的视频。").font(.system(size: 15.5)).foregroundStyle(Color.sub).multilineTextAlignment(.center)
+                    Text(kind.isCoach ? "AI 挑出\(who ?? "近端球员")最清楚的几拍，慢动作讲解哪里要改。" : "AI 挑出精彩的球和回合，剪成一段带音乐的视频。").font(.system(size: 15.5)).foregroundStyle(Color.sub).multilineTextAlignment(.center)
                     Text("可以离开这个页面，做好后会在视频详情里显示。").font(.system(size: 15)).foregroundStyle(Color.sub).multilineTextAlignment(.center)
                 }
                 Spacer()
@@ -347,7 +443,8 @@ struct MadeVideoView: View {
         .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
         .onAppear {
             guard let v = lib.item(id) else { return }
-            if MadeJob.file(kind, v) == nil, job.failed == nil {
+            if MadeJob.file(kind, v, pid: pid) == nil, job.url != nil { job.retry(v, lib: lib) }
+            if MadeJob.file(kind, v, pid: pid) == nil, job.failed == nil {
                 if !job.started { job.start(v, lib: lib) }
                 job.claimForeground(lib)
             }

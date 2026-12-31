@@ -10,6 +10,7 @@ import CoreML
 import CoreText
 import CoreVideo
 import Foundation
+import ImageIO
 import Swift
 import Vision
 import _Concurrency
@@ -308,7 +309,9 @@ final public class Engine {
   final public var autoBrightness: Swift::Bool
   final public func poseOnly(native: CoreVideo::CVPixelBuffer, time: Swift::Double, near: CoreFoundation::CGRect) async -> YuguAIKit::PlayerPose?
   final public func detectNear(cur: CoreVideo::CVPixelBuffer, prev: CoreVideo::CVPixelBuffer) async -> CoreFoundation::CGRect?
+  final public func detectNearAll(cur: CoreVideo::CVPixelBuffer, prev: CoreVideo::CVPixelBuffer) async -> [CoreFoundation::CGRect]
   final public func posePair(cur native: CoreVideo::CVPixelBuffer, prev pv: CoreVideo::CVPixelBuffer, near: CoreFoundation::CGRect) async -> YuguAIKit::PlayerPose?
+  final public func clearFrames()
   final public func addFrame(_ native: CoreVideo::CVPixelBuffer, time: Swift::Double)
   final public var ballDropped: Swift::Int {
     get
@@ -718,6 +721,7 @@ final public class ReplayBuilder {
   final public var style: Swift::Int
   final public var voice: YuguAIKit::VoiceBank
   final public var introRange: (Swift::Double, Swift::Double)
+  final public var follow: Swift::Bool
   final public var timing: [Swift::String : Swift::Double] {
     get
   }

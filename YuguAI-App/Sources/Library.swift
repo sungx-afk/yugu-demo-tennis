@@ -60,6 +60,7 @@ struct VideoItem: Codable, Identifiable {
     var cues = 0
     var coachFile: String?
     var coachFiles: [String: String]?
+    var coachSigs: [String: String]?
     var coachUsable: [String: Int]?
     var trackFile: String?
     var overlayFile: String?
@@ -96,6 +97,7 @@ struct VideoItem: Codable, Identifiable {
     @Published var roster: [RosterPlayer] = []
     private var rosterStore: URL { Self.dir.appendingPathComponent("roster.json") }
     @Published var layers: OverlayLayers = [.cue, .call, .path, .speed, .players] { didSet { UserDefaults.standard.set(layers.rawValue, forKey: "layers3") } }
+    @Published var trainLayers: OverlayLayers = [.cue, .call, .path, .players] { didSet { UserDefaults.standard.set(trainLayers.rawValue, forKey: "trainLayers") } }
     nonisolated static let dir: URL = {
         let d = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("library", isDirectory: true)
         try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
@@ -121,6 +123,7 @@ struct VideoItem: Codable, Identifiable {
             if u.object(forKey: "voiceOn") != nil, !u.bool(forKey: "voiceOn") { l.remove(.cue); l.remove(.call) }
             layers = l
         }
+        trainLayers = u.object(forKey: "trainLayers") != nil ? OverlayLayers(rawValue: u.integer(forKey: "trainLayers")) : layers.subtracting([.speed, .score, .trail]).union([.cue, .call])
         if let d = try? Data(contentsOf: store), let s = try? JSONDecoder().decode([VideoItem].self, from: d) {
             items = s.map { v in
                 var v = v
@@ -253,13 +256,18 @@ struct VideoItem: Codable, Identifiable {
         }
     }
     func item(_ id: UUID) -> VideoItem? { items.first { $0.id == id } }
-    func layerShown(_ l: OverlayLayers) -> Bool { layers.contains(l) && (l != .path || layers.contains(.court)) }
-    func toggleLayer(_ l: OverlayLayers) {
-        if layerShown(l) { layers.remove(l) }
+    func layerShown(_ l: OverlayLayers, train: Bool = false) -> Bool {
+        let s = train ? trainLayers : layers
+        return s.contains(l) && (l != .path || s.contains(.court))
+    }
+    func toggleLayer(_ l: OverlayLayers, train: Bool = false) {
+        var s = train ? trainLayers : layers
+        if layerShown(l, train: train) { s.remove(l) }
         else {
-            layers.insert(l)
-            if l == .path { layers.insert(.court) }
+            s.insert(l)
+            if l == .path { s.insert(.court) }
         }
+        if train { trainLayers = s } else { layers = s }
     }
     func rename(_ id: UUID, _ t: String) {
         guard var v = item(id), !t.trimmingCharacters(in: .whitespaces).isEmpty else { return }

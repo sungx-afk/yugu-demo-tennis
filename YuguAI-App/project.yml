@@ -48,9 +48,9 @@ targets:
         DEVELOPMENT_TEAM: KK9QMBAL73
         TARGETED_DEVICE_FAMILY: "1"
         SWIFT_VERSION: "5.9"
-        MARKETING_VERSION: "1.3.7"
+        MARKETING_VERSION: "1.3.8"
         "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
-        CURRENT_PROJECT_VERSION: "11"
+        CURRENT_PROJECT_VERSION: "12"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         OTHER_LDFLAGS: ["$(inherited)", "-lz", "-lresolv"]
 schemes:
